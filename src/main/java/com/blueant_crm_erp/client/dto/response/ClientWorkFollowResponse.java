@@ -35,4 +35,9 @@ public class ClientWorkFollowResponse {
     private LocalTime activeMeetingTime;
     private Integer activeMeetingNumber;
     private Integer totalMeetings;
+
+    private LocalDate lastMeetingDate;
+    private String latestMeetingRemarks;
+    private LocalDate nextPlanDate;
+    private Boolean hasPendingPcVerification;
 }

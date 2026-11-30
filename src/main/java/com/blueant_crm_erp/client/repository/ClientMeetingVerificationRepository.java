@@ -33,4 +33,12 @@ public interface ClientMeetingVerificationRepository extends JpaRepository<Clien
     Page<ClientMeetingVerification> findAll(org.springframework.data.jpa.domain.Specification<ClientMeetingVerification> spec, Pageable pageable);
 
     int countByClientMeetingId(Long clientMeetingId);
+
+    @org.springframework.data.jpa.repository.Query("SELECT DISTINCT v.clientMeeting.client.id FROM ClientMeetingVerification v " +
+            "WHERE v.clientMeeting.client.id IN :clientIds " +
+            "  AND v.isCurrent = true " +
+            "  AND v.verificationStatus = com.blueant_crm_erp.servicerequest.enums.VerificationStatus.PENDING " +
+            "  AND v.deleted = false " +
+            "  AND v.clientMeeting.deleted = false")
+    java.util.Set<Long> findClientIdsWithPendingVerification(@org.springframework.data.repository.query.Param("clientIds") java.util.Collection<Long> clientIds);
 }

@@ -14,6 +14,8 @@ import com.blueant_crm_erp.client.repository.ClientMeetingRepository;
 import com.blueant_crm_erp.client.repository.ClientMeetingUpdateRepository;
 import com.blueant_crm_erp.client.repository.ClientMeetingVerificationRepository;
 import com.blueant_crm_erp.client.repository.ClientRepository;
+import com.blueant_crm_erp.client.repository.projection.ClientLatestMeetingProjection;
+import com.blueant_crm_erp.client.repository.projection.ClientMeetingCountProjection;
 import com.blueant_crm_erp.client.service.ClientMeetingCodeGeneratorService;
 import com.blueant_crm_erp.client.service.ClientMeetingService;
 import com.blueant_crm_erp.client.validator.ClientValidator;
@@ -116,9 +118,10 @@ public class ClientMeetingServiceImpl implements ClientMeetingService {
         }
 
         List<Long> clientIds = clients.stream().map(Client::getId).toList();
-        List<ClientMeeting> activeMeetings = clientMeetingRepository
-                .findByClientIdInAndMeetingStatus(clientIds, MeetingStatus.SCHEDULED);
 
+        // 1. Bulk fetch active scheduled meetings (soft-deleted records excluded)
+        List<ClientMeeting> activeMeetings = clientMeetingRepository
+                .findActiveScheduledMeetings(clientIds, MeetingStatus.SCHEDULED);
         java.util.Map<Long, ClientMeeting> activeMeetingsByClientId = activeMeetings.stream()
                 .collect(java.util.stream.Collectors.toMap(
                         m -> m.getClient().getId(),
@@ -126,15 +129,50 @@ public class ClientMeetingServiceImpl implements ClientMeetingService {
                         (m1, m2) -> (m1.getMeetingNumber() != null && m2.getMeetingNumber() != null && m1.getMeetingNumber() > m2.getMeetingNumber()) ? m1 : m2
                 ));
 
+        // 2. Bulk count total historical meetings per client (soft-deleted records excluded)
+        java.util.Map<Long, Integer> totalMeetingsByClientId = clientMeetingRepository
+                .countTotalMeetingsByClientIds(clientIds)
+                .stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        ClientMeetingCountProjection::getClientId,
+                        p -> p.getTotalCount() != null ? p.getTotalCount().intValue() : 0,
+                        (c1, c2) -> c1
+                ));
+
+        // 3. Bulk fetch latest submitted meeting per client (soft-deleted records excluded, sequence DESC, id DESC)
+        java.util.Map<Long, ClientLatestMeetingProjection> latestSubmittedByClientId = clientMeetingRepository
+                .findLatestSubmittedMeetingsByClientIds(clientIds)
+                .stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        ClientLatestMeetingProjection::getClientId,
+                        java.util.function.Function.identity(),
+                        (m1, m2) -> m1
+                ));
+
+        // 4. Bulk fetch client IDs with an active pending PC verification
+        java.util.Set<Long> pendingVerificationClientIds = clientMeetingVerificationRepository
+                .findClientIdsWithPendingVerification(clientIds);
+
         List<ClientWorkFollowResponse> responses = clients.stream()
-                .map(client -> mapToWorkFollowResponse(client, activeMeetingsByClientId.get(client.getId())))
+                .map(client -> mapToWorkFollowResponse(
+                        client,
+                        activeMeetingsByClientId.get(client.getId()),
+                        totalMeetingsByClientId.getOrDefault(client.getId(), 0),
+                        latestSubmittedByClientId.get(client.getId()),
+                        pendingVerificationClientIds.contains(client.getId())
+                ))
                 .toList();
 
         return PageResponse.of(new org.springframework.data.domain.PageImpl<>(
                 responses, pageable, page.getTotalElements()));
     }
 
-    private ClientWorkFollowResponse mapToWorkFollowResponse(Client client, ClientMeeting activeMeeting) {
+    private ClientWorkFollowResponse mapToWorkFollowResponse(
+            Client client,
+            ClientMeeting activeMeeting,
+            int totalMeetings,
+            ClientLatestMeetingProjection latestSubmitted,
+            boolean hasPendingPcVerification) {
         User sp = client.getSalesPerson();
 
         return ClientWorkFollowResponse.builder()
@@ -158,6 +196,11 @@ public class ClientMeetingServiceImpl implements ClientMeetingService {
                 .activeMeetingDate(activeMeeting != null ? activeMeeting.getMeetingDate() : null)
                 .activeMeetingTime(activeMeeting != null ? activeMeeting.getMeetingTime() : null)
                 .activeMeetingNumber(activeMeeting != null ? activeMeeting.getMeetingNumber() : null)
+                .totalMeetings(totalMeetings)
+                .lastMeetingDate(latestSubmitted != null ? latestSubmitted.getMeetingDate() : null)
+                .latestMeetingRemarks(latestSubmitted != null ? latestSubmitted.getRemarks() : null)
+                .nextPlanDate(latestSubmitted != null ? latestSubmitted.getNextPlanDate() : null)
+                .hasPendingPcVerification(hasPendingPcVerification)
                 .build();
     }
 

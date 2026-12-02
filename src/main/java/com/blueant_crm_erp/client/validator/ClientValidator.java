@@ -344,10 +344,6 @@ public class ClientValidator {
             throw new BadRequestException("Meeting date is required.");
         }
 
-        if (request.getMeetingTime() == null) {
-            throw new BadRequestException("Meeting time is required when meeting is not conducted.");
-        }
-
         if (request.getRemarks() == null || request.getRemarks().isBlank()) {
             throw new BadRequestException("Remarks are required when meeting is not conducted.");
         }
@@ -521,10 +517,6 @@ public class ClientValidator {
         LocalDate date = request.getMeetingDate() != null ? request.getMeetingDate() : request.getNewMeetingDate();
         if (date == null) {
             throw new BadRequestException("Meeting date is required.");
-        }
-
-        if (request.getMeetingTime() == null) {
-            throw new BadRequestException("Meeting time is required.");
         }
 
         if (request.getRemarks() == null || request.getRemarks().isBlank()) {

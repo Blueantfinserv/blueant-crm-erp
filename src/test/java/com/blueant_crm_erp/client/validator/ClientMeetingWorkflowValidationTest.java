@@ -340,4 +340,140 @@ class ClientMeetingWorkflowValidationTest {
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("cannot exceed two calendar months");
     }
+
+    // ==========================================
+    // REQUIREMENT 4: Optional Meeting Time for NOT_CONDUCTED
+    // ==========================================
+
+    @Test
+    @DisplayName("RM NOT_CONDUCTED update with null Meeting Time succeeds validation")
+    void testRmNotConductedUpdateWithoutMeetingTimeSucceeds() {
+        ClientMeetingUpdateRequest request = ClientMeetingUpdateRequest.builder()
+                .meetingConducted(MeetingConductStatus.NOT_CONDUCTED)
+                .meetingDate(LocalDate.now())
+                .meetingTime(null)
+                .remarks("Client unavailable at clinic")
+                .nextPlanDate(LocalDate.now().plusDays(5))
+                .latitude(new BigDecimal("28.6139"))
+                .longitude(new BigDecimal("77.2090"))
+                .accuracy(12.0)
+                .build();
+
+        assertThatCode(() -> validator.validateMeetingUpdate(new ClientMeeting(), request, SalesRole.RM))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("SC NOT_CONDUCTED update with null Meeting Time succeeds validation")
+    void testScNotConductedUpdateWithoutMeetingTimeSucceeds() {
+        ClientMeetingUpdateRequest request = ClientMeetingUpdateRequest.builder()
+                .meetingConducted(MeetingConductStatus.NOT_CONDUCTED)
+                .meetingDate(LocalDate.now())
+                .meetingTime(null)
+                .remarks("Doctor postponed the visit")
+                .nextPlanDate(LocalDate.now().plusDays(7))
+                .build();
+
+        assertThatCode(() -> validator.validateMeetingUpdate(new ClientMeeting(), request, SalesRole.SC))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("PC verification of NOT_CONDUCTED with null Meeting Time succeeds validation")
+    void testPcVerificationNotConductedWithoutMeetingTimeSucceeds() {
+        ClientMeeting meeting = ClientMeeting.builder()
+                .meetingConducted(MeetingConductStatus.NOT_CONDUCTED)
+                .build();
+
+        ClientMeetingVerificationRequest request = ClientMeetingVerificationRequest.builder()
+                .meetingDate(LocalDate.now())
+                .meetingTime(null)
+                .remarks("Verified client unavailability with receptionist")
+                .build();
+
+        assertThatCode(() -> validator.validateVerification(meeting, request))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("NOT_CONDUCTED update and PC verification without Meeting Date still fail validation")
+    void testNotConductedWithoutMeetingDateStillRejected() {
+        ClientMeetingUpdateRequest updateReq = ClientMeetingUpdateRequest.builder()
+                .meetingConducted(MeetingConductStatus.NOT_CONDUCTED)
+                .meetingDate(null)
+                .meetingTime(null)
+                .remarks("Client unavailable")
+                .nextPlanDate(LocalDate.now().plusDays(3))
+                .latitude(new BigDecimal("28.6139"))
+                .longitude(new BigDecimal("77.2090"))
+                .accuracy(10.0)
+                .build();
+
+        assertThatThrownBy(() -> validator.validateMeetingUpdate(new ClientMeeting(), updateReq, SalesRole.RM))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Meeting date is required");
+
+        ClientMeeting notConductedMeeting = ClientMeeting.builder()
+                .meetingConducted(MeetingConductStatus.NOT_CONDUCTED)
+                .build();
+
+        ClientMeetingVerificationRequest verifReq = ClientMeetingVerificationRequest.builder()
+                .meetingDate(null)
+                .newMeetingDate(null)
+                .meetingTime(null)
+                .remarks("Missing date verification")
+                .build();
+
+        assertThatThrownBy(() -> validator.validateVerification(notConductedMeeting, verifReq))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Meeting date is required");
+    }
+
+    @Test
+    @DisplayName("COMPLETED meeting validation remains unchanged for update and PC verification")
+    void testCompletedMeetingValidationUnchanged() {
+        ClientMeetingUpdateRequest conductedWithoutTime = ClientMeetingUpdateRequest.builder()
+                .meetingConducted(MeetingConductStatus.CONDUCTED)
+                .meetingMode(MeetingMode.PHYSICAL)
+                .meetingDate(LocalDate.now())
+                .meetingTime(null)
+                .aloneWith("SELF")
+                .businessGenerated("NO")
+                .remarks("Conducted without optional update time")
+                .latitude(new BigDecimal("28.6139"))
+                .longitude(new BigDecimal("77.2090"))
+                .accuracy(10.0)
+                .build();
+
+        assertThatCode(() -> validator.validateMeetingUpdate(new ClientMeeting(), conductedWithoutTime, SalesRole.RM))
+                .doesNotThrowAnyException();
+
+        ClientMeeting conductedMeeting = ClientMeeting.builder()
+                .meetingConducted(MeetingConductStatus.CONDUCTED)
+                .businessGenerated("NO")
+                .build();
+
+        ClientMeetingVerificationRequest conductedVerifWithoutTime = ClientMeetingVerificationRequest.builder()
+                .newMeetingDate(LocalDate.now())
+                .meetingTime(null)
+                .blueantAppUsed("YES")
+                .aloneWith("SELF")
+                .remarks("Missing time for conducted verification")
+                .build();
+
+        assertThatThrownBy(() -> validator.validateVerification(conductedMeeting, conductedVerifWithoutTime))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Meeting time is required for verification");
+
+        ClientMeetingVerificationRequest conductedVerifWithTime = ClientMeetingVerificationRequest.builder()
+                .newMeetingDate(LocalDate.now())
+                .meetingTime(LocalTime.of(11, 0))
+                .blueantAppUsed("YES")
+                .aloneWith("SELF")
+                .remarks("Valid conducted verification")
+                .build();
+
+        assertThatCode(() -> validator.validateVerification(conductedMeeting, conductedVerifWithTime))
+                .doesNotThrowAnyException();
+    }
 }

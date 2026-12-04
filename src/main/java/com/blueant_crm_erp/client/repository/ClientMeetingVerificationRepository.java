@@ -19,7 +19,13 @@ public interface ClientMeetingVerificationRepository extends JpaRepository<Clien
     @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"clientMeeting", "clientMeeting.client", "clientMeeting.assignedEmployee"})
     List<ClientMeetingVerification> findByClientMeetingIdOrderByAttemptNumberAsc(Long clientMeetingId);
 
-    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {"clientMeeting", "clientMeeting.client", "clientMeeting.assignedEmployee"})
+    @org.springframework.data.jpa.repository.EntityGraph(attributePaths = {
+            "clientMeeting",
+            "clientMeeting.client",
+            "clientMeeting.assignedEmployee",
+            "clientMeeting.assignedEmployee.role",
+            "clientMeeting.assignedEmployee.designation"
+    })
     Page<ClientMeetingVerification> findByVerificationStatusAndIsCurrentTrue(VerificationStatus status, Pageable pageable);
 
     @Override

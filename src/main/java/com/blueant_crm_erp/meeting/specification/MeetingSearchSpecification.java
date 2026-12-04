@@ -1,26 +1,242 @@
 package com.blueant_crm_erp.meeting.specification;
 
+import com.blueant_crm_erp.common.enums.Status;
+import com.blueant_crm_erp.lead.entity.Lead;
 import com.blueant_crm_erp.meeting.dto.request.MeetingSearchRequest;
 import com.blueant_crm_erp.meeting.entity.Meeting;
+import com.blueant_crm_erp.meeting.entity.MeetingVerification;
+import com.blueant_crm_erp.meeting.enums.MeetingConductStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
+import com.blueant_crm_erp.meeting.enums.MeetingType;
+import com.blueant_crm_erp.meeting.enums.SalesRole;
+import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
+import com.blueant_crm_erp.user.entity.User;
+import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDate;
-import java.time.DayOfWeek;
-import java.time.temporal.TemporalAdjusters;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 
 public final class MeetingSearchSpecification {
+
+    public static final Set<String> ALLOWED_SORT_KEYS = Set.of(
+            "id",
+            "createdAt",
+            "updatedAt",
+            "meetingCode",
+            "meetingNumber",
+            "meetingDate",
+            "meetingTime",
+            "nextMeetingDate",
+            "nextPlanDate",
+            "meetingType",
+            "meetingStatus",
+            "meetingConducted",
+            "verificationStatus",
+            "verifiedAt",
+            "clientName",
+            "employeeName",
+            "assignedEmployeeName"
+    );
 
     private MeetingSearchSpecification() {
     }
 
     public static Specification<Meeting> build(MeetingSearchRequest request) {
         if (request == null) {
-            return build(null, null, "completed", null, null, null, null, null);
+            return buildSearch(null, "completed", null, Sort.unsorted());
         }
-        return build(request.getKeyword(), null, request.getVerificationStatus() != null ? null : "completed", null, request.getVerificationStatus(), request.getSalesPersonId(), request.getSalesPersonName(), null);
+        boolean hasVerificationFilter = request.getVerificationStatus() != null
+                || !MeetingSearchCriteriaHelper.mergeEnums(null, request.getVerificationStatuses()).isEmpty()
+                || request.getVerifiedFromDate() != null
+                || request.getVerifiedToDate() != null;
+        return buildSearch(request, hasVerificationFilter ? null : "completed", null, Sort.unsorted());
+    }
+
+    /**
+     * Phase 2 multi-select server-side filtering + safe Criteria sorting specification for POST /v1/meetings/search.
+     */
+    public static Specification<Meeting> buildSearch(
+            MeetingSearchRequest request,
+            String statusFilter,
+            String scopedEmployeeCode,
+            Sort effectiveSort) {
+
+        MeetingSearchRequest req = request != null ? request : new MeetingSearchRequest();
+
+        Set<VerificationStatus> verificationStatuses = MeetingSearchCriteriaHelper.mergeEnums(
+                req.getVerificationStatus(), req.getVerificationStatuses());
+        Set<String> employeeCodes = MeetingSearchCriteriaHelper.mergeNormalizedStrings(
+                null, req.getEmployeeCodes(), true);
+        Set<SalesRole> employeeRoles = MeetingSearchCriteriaHelper.mergeEnums(
+                null, req.getEmployeeRoles());
+        Set<MeetingType> meetingTypes = MeetingSearchCriteriaHelper.mergeEnums(
+                null, req.getMeetingTypes());
+        Set<String> meetingTitles = MeetingSearchCriteriaHelper.mergeNormalizedStrings(
+                req.getMeetingTitle(), req.getMeetingTitles(), true);
+        Set<String> aloneWithSet = MeetingSearchCriteriaHelper.normalizeAloneWith(
+                null, req.getAloneWith());
+        Set<MeetingConductStatus> conductedSet = MeetingSearchCriteriaHelper.mergeEnums(
+                null, req.getMeetingConducted());
+
+        boolean hasVerificationFilter = !verificationStatuses.isEmpty()
+                || req.getVerifiedFromDate() != null
+                || req.getVerifiedToDate() != null;
+
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            // 1. Default Status Scope (preserves legacy completed-only default when verification filters absent)
+            if (hasVerificationFilter) {
+                predicates.add(root.get("meetingStatus").in(Arrays.asList(MeetingStatus.COMPLETED, MeetingStatus.NOT_CONDUCTED)));
+                predicates.add(cb.equal(root.get("status"), Status.ACTIVE));
+            } else if ("completed".equalsIgnoreCase(statusFilter)) {
+                predicates.add(cb.equal(root.get("meetingStatus"), MeetingStatus.COMPLETED));
+                predicates.add(cb.equal(root.get("status"), Status.ACTIVE));
+            } else if ("not_conducted".equalsIgnoreCase(statusFilter)) {
+                predicates.add(cb.equal(root.get("meetingStatus"), MeetingStatus.NOT_CONDUCTED));
+                predicates.add(cb.equal(root.get("status"), Status.ACTIVE));
+            } else if ("all".equalsIgnoreCase(statusFilter)) {
+                predicates.add(cb.notEqual(root.get("meetingStatus"), MeetingStatus.CANCELLED));
+            } else {
+                predicates.add(root.get("meetingStatus").in(Arrays.asList(MeetingStatus.SCHEDULED, MeetingStatus.RESCHEDULED)));
+                predicates.add(cb.equal(root.get("status"), Status.ACTIVE));
+            }
+
+            Join<Meeting, Lead> leadJoin = MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "lead");
+            Join<Meeting, User> empJoin = MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "assignedEmployee");
+
+            // 2. Server-side RBAC ownership scope (independent AND condition)
+            if (StringUtils.hasText(scopedEmployeeCode)) {
+                predicates.add(cb.equal(empJoin.get("employeeCode"), scopedEmployeeCode.trim()));
+            }
+
+            // 3. Employee Filters
+            if (!employeeCodes.isEmpty()) {
+                predicates.add(cb.lower(cb.trim(empJoin.get("employeeCode"))).in(employeeCodes));
+            }
+            if (!employeeRoles.isEmpty()) {
+                predicates.add(MeetingSearchCriteriaHelper.buildEmployeeRolePredicate(cb, empJoin, employeeRoles, true));
+            }
+            if (req.getSalesPersonId() != null) {
+                predicates.add(cb.equal(empJoin.get("id"), req.getSalesPersonId()));
+            }
+            if (StringUtils.hasText(req.getSalesPersonName())) {
+                String namePattern = MeetingSearchCriteriaHelper.escapeLikeLowerPattern(req.getSalesPersonName());
+                Predicate firstMatch = cb.like(cb.lower(empJoin.get("firstName")), namePattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR);
+                Predicate lastMatch = cb.like(cb.lower(empJoin.get("lastName")), namePattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR);
+                Expression<String> fullExpr = cb.concat(cb.concat(cb.lower(empJoin.get("firstName")), " "), cb.lower(empJoin.get("lastName")));
+                Predicate fullMatch = cb.like(fullExpr, namePattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR);
+                predicates.add(cb.or(firstMatch, lastMatch, fullMatch));
+            }
+
+            // 4. Meeting Type & Title
+            if (!meetingTypes.isEmpty()) {
+                predicates.add(root.get("meetingType").in(meetingTypes));
+            }
+            if (!meetingTitles.isEmpty()) {
+                List<Predicate> titlePredicates = new ArrayList<>();
+                for (String title : meetingTitles) {
+                    String titlePattern = MeetingSearchCriteriaHelper.escapeLikeLowerPattern(title);
+                    if (titlePattern != null) {
+                        titlePredicates.add(cb.like(cb.lower(root.get("meetingTitle")), titlePattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR));
+                    }
+                }
+                if (!titlePredicates.isEmpty()) {
+                    predicates.add(cb.or(titlePredicates.toArray(new Predicate[0])));
+                }
+            }
+
+            // 5. Inclusive Meeting Date & Next Plan Date (LocalDate)
+            MeetingSearchCriteriaHelper.applyLocalDateFilter(
+                    predicates, cb, root.get("meetingDate"), null, req.getFromDate(), req.getToDate());
+            MeetingSearchCriteriaHelper.applyLocalDateFilter(
+                    predicates, cb, root.get("nextMeetingDate"), req.getNextPlanDate(), req.getNextPlanFromDate(), req.getNextPlanToDate());
+
+            // 6. Meeting Conducted
+            if (!conductedSet.isEmpty()) {
+                predicates.add(root.get("meetingConducted").in(conductedSet));
+            }
+
+            // 7. Verification Join (strictly LEFT JOIN to preserve null verification rows when verification filters are absent)
+            boolean needsVerifJoin = hasVerificationFilter
+                    || !aloneWithSet.isEmpty()
+                    || (effectiveSort != null && (effectiveSort.getOrderFor("verificationStatus") != null || effectiveSort.getOrderFor("verifiedAt") != null));
+
+            Join<Meeting, MeetingVerification> verifJoin = needsVerifJoin
+                    ? MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "verification")
+                    : null;
+
+            if (!verificationStatuses.isEmpty() && verifJoin != null) {
+                predicates.add(verifJoin.get("verificationStatus").in(verificationStatuses));
+            }
+            if ((req.getVerifiedFromDate() != null || req.getVerifiedToDate() != null) && verifJoin != null) {
+                MeetingSearchCriteriaHelper.applyVerifiedAtRangeFilter(
+                        predicates, cb, verifJoin.get("verifiedAt"), req.getVerifiedFromDate(), req.getVerifiedToDate());
+            }
+            if (!aloneWithSet.isEmpty() && verifJoin != null) {
+                Predicate verifiedMatch = cb.and(
+                        cb.isNotNull(verifJoin.get("id")),
+                        cb.equal(verifJoin.get("verificationStatus"), VerificationStatus.VERIFIED),
+                        cb.upper(verifJoin.get("aloneWith")).in(aloneWithSet)
+                );
+                Predicate meetingFallback = cb.and(
+                        cb.or(cb.isNull(verifJoin.get("id")), cb.notEqual(verifJoin.get("verificationStatus"), VerificationStatus.VERIFIED)),
+                        cb.upper(root.get("aloneWith")).in(aloneWithSet)
+                );
+                predicates.add(cb.or(verifiedMatch, meetingFallback));
+            }
+
+            // 8. Keyword Search (wildcard-escaped, case-insensitive)
+            String kwPattern = MeetingSearchCriteriaHelper.escapeLikeLowerPattern(req.getKeyword());
+            if (kwPattern != null) {
+                Expression<String> fullExpr = cb.concat(cb.concat(cb.lower(empJoin.get("firstName")), " "), cb.lower(empJoin.get("lastName")));
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("meetingCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(leadJoin.get("clientName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(leadJoin.get("leadCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(leadJoin.get("mobileNumber")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(empJoin.get("employeeCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(empJoin.get("firstName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(cb.lower(empJoin.get("lastName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                        cb.like(fullExpr, kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR)
+                ));
+            }
+
+            // 9. Deterministic Criteria Sort (skipped on count queries; uses reusable LEFT JOINs)
+            MeetingSearchCriteriaHelper.applyCriteriaSort(cb, query, effectiveSort, key ->
+                    resolveProspectSortExpressions(key, root, leadJoin, empJoin, verifJoin)
+            );
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
+
+    private static List<Expression<?>> resolveProspectSortExpressions(
+            String key,
+            jakarta.persistence.criteria.Root<Meeting> root,
+            Join<Meeting, Lead> leadJoin,
+            Join<Meeting, User> empJoin,
+            Join<Meeting, MeetingVerification> verifJoin) {
+        return switch (key) {
+            case "id", "createdAt", "updatedAt", "meetingCode", "meetingNumber",
+                 "meetingDate", "meetingTime", "nextMeetingDate", "meetingType",
+                 "meetingStatus", "meetingConducted" -> List.of(root.get(key));
+            case "nextPlanDate" -> List.of(root.get("nextMeetingDate"));
+            case "verificationStatus" -> List.of((verifJoin != null ? verifJoin : MeetingSearchCriteriaHelper.<Meeting, MeetingVerification>getOrCreateLeftJoin(root, "verification")).get("verificationStatus"));
+            case "verifiedAt" -> List.of((verifJoin != null ? verifJoin : MeetingSearchCriteriaHelper.<Meeting, MeetingVerification>getOrCreateLeftJoin(root, "verification")).get("verifiedAt"));
+            case "clientName" -> List.of(leadJoin.get("clientName"));
+            case "employeeName", "assignedEmployeeName" -> List.of(empJoin.get("firstName"), empJoin.get("lastName"));
+            default -> List.of();
+        };
     }
 
     public static Specification<Meeting> build(String keyword, String dateFilter, String statusFilter, Integer sequenceFilter) {

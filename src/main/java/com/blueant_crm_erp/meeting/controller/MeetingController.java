@@ -83,7 +83,9 @@ public class MeetingController {
     @PostMapping("/search")
     @ResponseStatus(HttpStatus.OK)
     @Operation(summary = "Search meetings")
-    public ApiResponse<PageResponse<MeetingSummaryResponse>> searchMeetings(@Valid @RequestBody MeetingSearchRequest request, Pageable pageable) {
+    public ApiResponse<PageResponse<MeetingSummaryResponse>> searchMeetings(
+            @Valid @RequestBody(required = false) MeetingSearchRequest request,
+            Pageable pageable) {
         return ApiResponse.success(meetingService.searchMeetings(request, pageable));
     }
 

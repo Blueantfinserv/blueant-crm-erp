@@ -26,6 +26,7 @@ import com.blueant_crm_erp.meeting.enums.SalesRole;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
 import com.blueant_crm_erp.user.entity.User;
 import com.blueant_crm_erp.user.repository.UserRepository;
+import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
 import com.blueant_crm_erp.util.meeting.SalesRoleResolver;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -65,7 +66,7 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
         Page<ClientMeetingVerification> page = clientMeetingVerificationRepository
                 .findByVerificationStatusAndIsCurrentTrue(VerificationStatus.PENDING, pageable);
 
-        return PageResponse.of(page.map(this::mapToResponse));
+        return mapVerificationPage(page, page.getPageable());
     }
 
     @Override
@@ -74,7 +75,7 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
         Page<ClientMeetingVerification> page = clientMeetingVerificationRepository
                 .findByVerificationStatusAndIsCurrentTrue(VerificationStatus.VERIFIED, pageable);
 
-        return PageResponse.of(page.map(this::mapToResponse));
+        return mapVerificationPage(page, page.getPageable());
     }
 
     @Override
@@ -86,21 +87,46 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
 
         log.info("Searching client meeting verifications with filters by user: {}", currentUserIdentifier);
 
-        // 1. Validate date ranges if both provided
-        if (request != null && request.getFromDate() != null && request.getToDate() != null) {
-            if (request.getFromDate().isAfter(request.getToDate())) {
-                throw new BadRequestException("From date cannot be after to date.");
-            }
+        Pageable validatedPageable = MeetingSearchCriteriaHelper.validatePageBounds(pageable);
+        ClientMeetingVerificationSearchRequest effectiveRequest =
+                request != null ? request : new ClientMeetingVerificationSearchRequest();
+
+        // Reject unsupported Prospect-only filters explicitly with HTTP 400
+        if (effectiveRequest.getMeetingType() != null
+                || effectiveRequest.getMeetingTypes() != null
+                || effectiveRequest.getMeetingTitle() != null
+                || effectiveRequest.getMeetingTitles() != null) {
+            throw new BadRequestException(
+                    "meetingType, meetingTypes, meetingTitle, and meetingTitles filters are not supported for Client Meetings.");
         }
+
+        // 1. Validate date ranges
+        MeetingSearchCriteriaHelper.validateDateRange(effectiveRequest.getFromDate(), effectiveRequest.getToDate(), "meetingDate");
+        MeetingSearchCriteriaHelper.validateDateRange(effectiveRequest.getVerifiedFromDate(), effectiveRequest.getVerifiedToDate(), "verifiedAt");
+        MeetingSearchCriteriaHelper.validateDateRange(effectiveRequest.getNextPlanFromDate(), effectiveRequest.getNextPlanToDate(), "nextPlanDate");
+
+        // Validate sort whitelist & ensure stable sorting with id DESC tie-breaker
+        Sort effectiveSort = MeetingSearchCriteriaHelper.validateAndBuildSort(
+                validatedPageable.getSort(),
+                ClientMeetingVerificationSpecification.ALLOWED_SORT_KEYS,
+                Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id"))
+        );
+
+        // Build Specification early so invalid filter lists/tokens fail-fast with 400 before auth short-circuits
+        Specification<ClientMeetingVerification> specForValidation =
+                ClientMeetingVerificationSpecification.build(effectiveRequest, null, effectiveSort);
 
         // 2. Resolve caller user & check elevated access
         User caller = resolveUserOrNull(currentUserIdentifier);
         boolean isElevated = isAdminUser(caller) || isPcUser(caller) || hasElevatedSecurityRole();
 
+        Pageable metadataPageable = PageRequest.of(
+                validatedPageable.getPageNumber(), validatedPageable.getPageSize(), effectiveSort);
+
         // Business Rule: SM has NO Client Meeting access
         if (isSalesManager(caller)) {
             log.info("Sales Manager {} attempted client meeting verification search. Returning empty result.", currentUserIdentifier);
-            return PageResponse.of(new PageImpl<>(Collections.emptyList(), pageable, 0));
+            return PageResponse.of(new PageImpl<>(Collections.emptyList(), metadataPageable, 0));
         }
 
         // Enforce server-side ownership scoping for non-elevated callers (RM / SC)
@@ -109,29 +135,30 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
             if (caller != null) {
                 scopedEmployeeId = caller.getId();
             } else {
-                return PageResponse.of(new PageImpl<>(Collections.emptyList(), pageable, 0));
+                return PageResponse.of(new PageImpl<>(Collections.emptyList(), metadataPageable, 0));
             }
         }
 
-        // 3. Ensure stable sorting with unique tie-breaker
-        Sort sort = pageable.getSort();
-        if (sort.isUnsorted()) {
-            sort = Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id"));
-        } else if (sort.getOrderFor("id") == null) {
-            sort = sort.and(Sort.by(Sort.Direction.DESC, "id"));
-        }
-        Pageable stablePageable = PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), sort);
+        // 3. Build Specification with server-side RBAC scope + Criteria sorting
+        Specification<ClientMeetingVerification> spec = scopedEmployeeId == null
+                ? specForValidation
+                : ClientMeetingVerificationSpecification.build(effectiveRequest, scopedEmployeeId, effectiveSort);
 
-        // 4. Build Specification
-        Specification<ClientMeetingVerification> spec = ClientMeetingVerificationSpecification.build(request, scopedEmployeeId);
+        // 4. Query page using unsorted PageRequest so Spring Data never creates implicit inner joins
+        Pageable queryPageable = PageRequest.of(validatedPageable.getPageNumber(), validatedPageable.getPageSize());
+        Page<ClientMeetingVerification> page = clientMeetingVerificationRepository.findAll(spec, queryPageable);
+        return mapVerificationPage(page, metadataPageable);
+    }
 
-        // 5. Query page
-        Page<ClientMeetingVerification> page = clientMeetingVerificationRepository.findAll(spec, stablePageable);
+    private PageResponse<ClientMeetingVerificationResponse> mapVerificationPage(
+            Page<ClientMeetingVerification> page,
+            Pageable responsePageable) {
         if (page.isEmpty()) {
-            return PageResponse.of(new PageImpl<>(Collections.emptyList(), stablePageable, page.getTotalElements()));
+            return PageResponse.of(new PageImpl<>(Collections.emptyList(), responsePageable, page.getTotalElements()));
         }
 
-        // 6. Batch load business items for current page to eliminate N+1 queries
+        // Batch load business items for current page to eliminate N+1 queries;
+        // missing keys map to an empty list so rows without DB items do not lazy-load.
         List<Long> verifIds = page.getContent().stream().map(ClientMeetingVerification::getId).toList();
         List<ClientMeetingVerificationBusinessItem> items =
                 clientMeetingVerificationBusinessItemRepository.findByVerificationIdIn(verifIds);
@@ -149,12 +176,11 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
                         )
                 ));
 
-        // 7. Map to enriched response DTOs
         List<ClientMeetingVerificationResponse> responses = page.getContent().stream()
-                .map(v -> mapToResponse(v, itemsByVerifId.get(v.getId())))
+                .map(v -> mapToResponse(v, itemsByVerifId.getOrDefault(v.getId(), Collections.emptyList())))
                 .toList();
 
-        return PageResponse.of(new PageImpl<>(responses, stablePageable, page.getTotalElements()));
+        return PageResponse.of(new PageImpl<>(responses, responsePageable, page.getTotalElements()));
     }
 
     @Override
@@ -422,9 +448,9 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
         String bg = v.getBusinessGenerated() != null ? v.getBusinessGenerated() : (m != null ? m.getBusinessGenerated() : null);
 
         List<ClientBusinessItemDto> businessItems;
-        if (preloadedItems != null) {
+        if (preloadedItems != null && !preloadedItems.isEmpty()) {
             businessItems = preloadedItems;
-        } else if (v.getBusinessItems() != null && !v.getBusinessItems().isEmpty()) {
+        } else if (preloadedItems == null && v.getBusinessItems() != null && !v.getBusinessItems().isEmpty()) {
             businessItems = v.getBusinessItems().stream()
                     .map(item -> ClientBusinessItemDto.builder()
                             .businessType(item.getBusinessType())
@@ -487,7 +513,10 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
                 .businessItems(businessItems)
                 .investmentAmount(v.getInvestmentAmount())
                 .remarks(v.getRemarks())
+                .meetingRemarks(m != null ? m.getRemarks() : null)
                 .nextFollowupDate(effectiveFollowupDate)
+                .nextPlanDate(m != null ? m.getNextPlanDate() : null)
+                .nextPlanTime(m != null ? m.getNextPlanTime() : null)
                 .createdAt(v.getCreatedAt())
                 .createdBy(v.getCreatedBy())
                 .clientId(client != null ? client.getId() : null)

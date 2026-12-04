@@ -33,6 +33,9 @@ import com.blueant_crm_erp.meeting.event.MeetingWorkflowEvent;
 import com.blueant_crm_erp.meeting.dto.response.MeetingReportResponse;
 import com.blueant_crm_erp.lead.service.LeadService;
 import com.blueant_crm_erp.lead.dto.request.UpdateLeadStatusRequest;
+import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import com.blueant_crm_erp.util.id.MeetingCodeGenerator;
 import com.blueant_crm_erp.lead.enums.LeadStatus;
 import lombok.RequiredArgsConstructor;
@@ -240,7 +243,21 @@ public class MeetingServiceImpl implements MeetingService {
     @Transactional(readOnly = true)
     public PageResponse<MeetingSummaryResponse> searchMeetings(MeetingSearchRequest request, Pageable pageable) {
         log.info("Searching meetings");
-        
+
+        Pageable validatedPageable = MeetingSearchCriteriaHelper.validatePageBounds(pageable);
+        MeetingSearchRequest effectiveRequest = request != null ? request : new MeetingSearchRequest();
+
+        MeetingSearchCriteriaHelper.validateDateRange(effectiveRequest.getFromDate(), effectiveRequest.getToDate(), "meetingDate");
+        MeetingSearchCriteriaHelper.validateDateRange(effectiveRequest.getVerifiedFromDate(), effectiveRequest.getVerifiedToDate(), "verifiedAt");
+        MeetingSearchCriteriaHelper.validateDateRange(effectiveRequest.getNextPlanFromDate(), effectiveRequest.getNextPlanToDate(), "nextPlanDate");
+
+        // Preserve unsorted Prospect pagination behavior with only a deterministic ID tie-breaker
+        Sort effectiveSort = MeetingSearchCriteriaHelper.validateAndBuildSort(
+                validatedPageable.getSort(),
+                MeetingSearchSpecification.ALLOWED_SORT_KEYS,
+                Sort.by(Sort.Direction.DESC, "id")
+        );
+
         org.springframework.security.core.Authentication auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         String empCode = null;
         if (auth != null) {
@@ -253,13 +270,21 @@ public class MeetingServiceImpl implements MeetingService {
                 empCode = auth.getName();
             }
         }
-        
-        String statusFilter = request.getVerificationStatus() != null ? null : "completed";
-        org.springframework.data.jpa.domain.Specification<Meeting> spec = MeetingSearchSpecification.build(
-                request.getKeyword(), null, statusFilter, null, request.getVerificationStatus(), request.getSalesPersonId(), request.getSalesPersonName(), empCode);
-        Page<Meeting> meetingPage = meetingRepository.findAll(spec, pageable);
+
+        boolean hasVerificationFilter = effectiveRequest.getVerificationStatus() != null
+                || !MeetingSearchCriteriaHelper.mergeEnums(null, effectiveRequest.getVerificationStatuses()).isEmpty()
+                || effectiveRequest.getVerifiedFromDate() != null
+                || effectiveRequest.getVerifiedToDate() != null;
+
+        String statusFilter = hasVerificationFilter ? null : "completed";
+        org.springframework.data.jpa.domain.Specification<Meeting> spec = MeetingSearchSpecification.buildSearch(
+                effectiveRequest, statusFilter, empCode, effectiveSort);
+
+        // Pass unsorted PageRequest so Spring Data never injects implicit inner joins; Criteria sorting is inside Specification
+        Page<Meeting> meetingPage = meetingRepository.findAll(
+                spec, PageRequest.of(validatedPageable.getPageNumber(), validatedPageable.getPageSize()));
         List<MeetingSummaryResponse> responses = meetingMapper.toSummaryResponseList(meetingPage.getContent());
-        
+
         return PageResponse.<MeetingSummaryResponse>builder()
                 .content(responses)
                 .pageNumber(meetingPage.getNumber())
@@ -271,7 +296,7 @@ public class MeetingServiceImpl implements MeetingService {
                 .hasNext(meetingPage.hasNext())
                 .hasPrevious(meetingPage.hasPrevious())
                 .empty(meetingPage.isEmpty())
-                .sort(meetingPage.getSort().toString())
+                .sort(effectiveSort.toString())
                 .build();
     }
 

@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.client.dto.request;
 
+import com.blueant_crm_erp.meeting.enums.MeetingConductStatus;
 import com.blueant_crm_erp.meeting.enums.SalesRole;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -7,6 +8,7 @@ import jakarta.validation.constraints.Size;
 import lombok.*;
 
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * =============================================================================
@@ -93,4 +95,45 @@ public class ClientMeetingVerificationSearchRequest {
      */
     @Schema(description = "Filter by business option (e.g. 'SIP STP Start', 'Lumpsum Switch / Change')", example = "SIP STP Start")
     private String businessType;
+
+    // --- Phase 2 Multi-Select & Date Filters ---
+
+    @Size(max = 50, message = "Employee codes filter cannot exceed 50 items.")
+    private List<@Size(max = 50, message = "Employee code cannot exceed 50 characters.") String> employeeCodes;
+
+    @Size(max = 50, message = "Employee roles filter cannot exceed 50 items.")
+    private List<SalesRole> employeeRoles;
+
+    private LocalDate verifiedFromDate;
+    private LocalDate verifiedToDate;
+
+    private LocalDate nextPlanDate;
+    private LocalDate nextPlanFromDate;
+    private LocalDate nextPlanToDate;
+
+    @Size(max = 50, message = "Alone with filter cannot exceed 50 items.")
+    private List<@Size(max = 30, message = "Alone with value cannot exceed 30 characters.") String> aloneWith;
+
+    @Size(max = 50, message = "Meeting conducted filter cannot exceed 50 items.")
+    private List<MeetingConductStatus> meetingConducted;
+
+    @Size(max = 50, message = "Verification statuses filter cannot exceed 50 items.")
+    private List<VerificationStatus> verificationStatuses;
+
+    @Size(max = 50, message = "Business types filter cannot exceed 50 items.")
+    private List<@Size(max = 100, message = "Business type cannot exceed 100 characters.") String> businessTypes;
+
+    // --- Unsupported Prospect-only filter guards (explicit HTTP 400 when supplied) ---
+
+    @Schema(hidden = true)
+    private Object meetingType;
+
+    @Schema(hidden = true)
+    private Object meetingTypes;
+
+    @Schema(hidden = true)
+    private Object meetingTitle;
+
+    @Schema(hidden = true)
+    private Object meetingTitles;
 }

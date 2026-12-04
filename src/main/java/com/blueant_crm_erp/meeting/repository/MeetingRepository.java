@@ -2,6 +2,11 @@ package com.blueant_crm_erp.meeting.repository;
 
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.stereotype.Repository;
@@ -116,4 +121,24 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long>,
      * Find meeting history for a lead matching any of the specified meeting statuses.
      */
     List<Meeting> findByLeadIdAndMeetingStatusInOrderByMeetingNumberAsc(Long leadId, List<MeetingStatus> meetingStatuses);
+
+    @Override
+    @EntityGraph(attributePaths = {
+            "lead",
+            "assignedEmployee",
+            "assignedEmployee.role",
+            "assignedEmployee.designation",
+            "verification"
+    })
+    Page<Meeting> findAll(Specification<Meeting> spec, Pageable pageable);
+
+    @Override
+    @EntityGraph(attributePaths = {
+            "lead",
+            "assignedEmployee",
+            "assignedEmployee.role",
+            "assignedEmployee.designation",
+            "verification"
+    })
+    List<Meeting> findAll(Specification<Meeting> spec, Sort sort);
 }

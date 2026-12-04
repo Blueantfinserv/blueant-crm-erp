@@ -240,9 +240,18 @@ public interface MeetingMapper {
     @Mapping(source = "lead.id", target = "leadId")
     @Mapping(source = "lead.leadCode", target = "leadCode")
     @Mapping(source = "lead.clientName", target = "clientName")
+    @Mapping(source = "lead.mobileNumber", target = "mobileNumber")
+    @Mapping(source = "assignedEmployee.id", target = "assignedEmployeeId")
+    @Mapping(source = "assignedEmployee.employeeCode", target = "employeeCode")
     @Mapping(source = "assignedEmployee.firstName", target = "assignedEmployeeName")
+    @Mapping(target = "assignedEmployeeFullName", expression = "java(meeting.getAssignedEmployee() != null ? meeting.getAssignedEmployee().getFullName() : null)")
+    @Mapping(target = "employeeRole", expression = "java(meeting.getAssignedEmployee() != null ? com.blueant_crm_erp.util.meeting.SalesRoleResolver.resolveRole(meeting.getAssignedEmployee()) : null)")
+    @Mapping(target = "meetingWith", expression = "java(getMeetingWith(meeting))")
     @Mapping(target = "location", expression = "java(getMeetingLocation(meeting))")
     @Mapping(source = "verification.verificationStatus", target = "verificationStatus")
+    @Mapping(source = "verification.verifiedBy", target = "verifiedBy")
+    @Mapping(source = "verification.verifiedAt", target = "verifiedAt")
+    @Mapping(source = "verification.rejectionReason", target = "rejectionReason")
     MeetingSummaryResponse toSummaryResponse(Meeting meeting);
 
     /**

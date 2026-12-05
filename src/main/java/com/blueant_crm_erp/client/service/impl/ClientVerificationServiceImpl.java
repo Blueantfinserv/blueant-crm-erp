@@ -123,8 +123,8 @@ public class ClientVerificationServiceImpl implements ClientVerificationService 
         Pageable metadataPageable = PageRequest.of(
                 validatedPageable.getPageNumber(), validatedPageable.getPageSize(), effectiveSort);
 
-        // Business Rule: SM has NO Client Meeting access
-        if (isSalesManager(caller)) {
+        // Business Rule: SM has NO Client Meeting access (elevated Admin/PC/Verifier callers retain access regardless of designation)
+        if (!isElevated && isSalesManager(caller)) {
             log.info("Sales Manager {} attempted client meeting verification search. Returning empty result.", currentUserIdentifier);
             return PageResponse.of(new PageImpl<>(Collections.emptyList(), metadataPageable, 0));
         }

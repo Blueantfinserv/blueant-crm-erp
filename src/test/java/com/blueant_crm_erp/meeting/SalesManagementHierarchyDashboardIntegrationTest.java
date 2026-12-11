@@ -834,6 +834,119 @@ public class SalesManagementHierarchyDashboardIntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("7. V59 adds SMH designation idempotently under SALES and preserves existing designations and hierarchy rules")
+    void test07_v59SmhDesignationAndHierarchyPreservation() {
+        List<String> versions = jdbcTemplate.queryForList(
+                "SELECT version FROM flyway_schema_history WHERE success = 1", String.class);
+        assertThat(versions).contains("59");
+
+        Long smhCodeCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM designations WHERE UPPER(code) = 'SMH'", Long.class);
+        Long smhNameCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM designations WHERE UPPER(name) = 'SALES MANAGEMENT HEAD'", Long.class);
+        assertThat(smhCodeCount).isEqualTo(1L);
+        assertThat(smhNameCount).isEqualTo(1L);
+
+        Designation desigSmh = designationRepository.findByCodeIgnoreCase(BootstrapConstants.DESIG_SMH)
+                .orElseThrow(() -> new AssertionError("SMH designation missing"));
+        assertThat(desigSmh.getCode()).isEqualTo("SMH");
+        assertThat(desigSmh.getName()).isEqualTo("Sales Management Head");
+        assertThat(desigSmh.getDescription()).isEqualTo("Sales Management Head Designation");
+        assertThat(desigSmh.getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(desigSmh.getDeleted()).isFalse();
+        assertThat(desigSmh.getHierarchyLevel()).isEqualTo(1);
+        assertThat(desigSmh.getDepartment().getId()).isEqualTo(salesDept.getId());
+        assertThat(salesDept.getCode()).isEqualTo("SALES");
+        String smhDeptCode = jdbcTemplate.queryForObject(
+                "SELECT dept.code FROM designations d JOIN departments dept ON dept.id = d.department_id WHERE UPPER(d.code) = 'SMH'",
+                String.class);
+        assertThat(smhDeptCode).isEqualTo("SALES");
+
+        // Verify existing designations BH, TL, SM remain intact
+        assertThat(desigBh.getName()).isEqualTo("Business Head");
+        assertThat(desigBh.getHierarchyLevel()).isEqualTo(1);
+        assertThat(desigBh.getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(desigBh.getDepartment().getId()).isEqualTo(salesDept.getId());
+
+        assertThat(desigTl.getName()).isEqualTo("Team Leader");
+        assertThat(desigTl.getHierarchyLevel()).isEqualTo(3);
+        assertThat(desigTl.getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(desigTl.getDepartment().getId()).isEqualTo(salesDept.getId());
+
+        assertThat(desigSm.getName()).isEqualTo("Sales Manager");
+        assertThat(desigSm.getHierarchyLevel()).isEqualTo(2);
+        assertThat(desigSm.getStatus()).isEqualTo(Status.ACTIVE);
+        assertThat(desigSm.getDepartment().getId()).isEqualTo(salesDept.getId());
+
+        // Verify SMH was not automatically assigned to existing non-test users
+        Long nonTestSmhUsers = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users WHERE designation_id = ? AND employee_code NOT LIKE 'SMHU_%'",
+                Long.class,
+                desigSmh.getId());
+        assertThat(nonTestSmhUsers).isZero();
+
+        // Verify V59 SQL insert is idempotent when executed again
+        int secondInsertRows = jdbcTemplate.update("""
+                INSERT INTO designations (
+                    code, name, description, remarks, department_id,
+                    hierarchy_level, display_order, status, is_deleted, created_at, created_by
+                )
+                SELECT
+                    'SMH', 'Sales Management Head', 'Sales Management Head Designation',
+                    'Standardized Designation Master', d.id, 1, 8, 'ACTIVE', b'0', NOW(), 'SYSTEM'
+                FROM departments d
+                WHERE d.code = 'SALES'
+                  AND d.is_deleted = b'0'
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM designations existing
+                      WHERE existing.code = 'SMH'
+                         OR existing.name = 'Sales Management Head'
+                  )
+                LIMIT 1
+                """);
+        assertThat(secondInsertRows).isZero();
+
+        // Valid chain using SMH designation: SM_HEAD (SMH) -> BUSINESS_HEAD (BH), SM_TL -> SM_HEAD (SMH), SALES_MANAGER -> SM_TL
+        UserResponse createdSmhHead = userService.createUser(buildCreateUser(
+                "SMHU_" + tag, smHeadRole.getId(), desigSmh.getId(), bhUser.getId()));
+        assertThat(createdSmhHead.getDesignationId()).isEqualTo(desigSmh.getId());
+        assertThat(createdSmhHead.getDesignationName()).isEqualTo("Sales Management Head");
+        assertThat(createdSmhHead.getReportingManagerId()).isEqualTo(bhUser.getId());
+
+        // Existing SM_HEAD user can also be updated to SMH designation while keeping valid executive reporting
+        UserResponse updatedSmHead2 = userService.updateUser(
+                smHead2.getId(), buildUpdateWithManager(smHead2, desigSmh.getId(), bhUser.getId()));
+        assertThat(updatedSmHead2.getDesignationId()).isEqualTo(desigSmh.getId());
+        assertThat(updatedSmHead2.getReportingManagerId()).isEqualTo(bhUser.getId());
+
+        UserResponse createdTlUnderSmh = userService.createUser(buildCreateUser(
+                "SMHTL_" + tag, smTlRole.getId(), desigTl.getId(), createdSmhHead.getId()));
+        assertThat(createdTlUnderSmh.getReportingManagerId()).isEqualTo(createdSmhHead.getId());
+
+        UserResponse createdSmUnderTl = userService.createUser(buildCreateUser(
+                "SMHSM_" + tag, smRole.getId(), desigSm.getId(), createdTlUnderSmh.getId()));
+        assertThat(createdSmUnderTl.getReportingManagerId()).isEqualTo(createdTlUnderSmh.getId());
+
+        // Role-aware validation continues rejecting invalid SM_HEAD / SALES_MANAGER links with SMH
+        User rmManager = createUser("RMM_" + tag, "RmMgr", "Test", rmRole, desigRm, bhUser);
+        assertThatThrownBy(() -> userService.createUser(buildCreateUser(
+                "SMH_INV1_" + tag, smHeadRole.getId(), desigSmh.getId(), rmManager.getId())))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> userService.createUser(buildCreateUser(
+                "SMH_INV2_" + tag, smRole.getId(), desigSm.getId(), createdSmhHead.getId())))
+                .isInstanceOf(BadRequestException.class);
+
+        // Unrelated role hierarchy remains intact (RM level 4 -> BH level 1 allowed; RM level 4 -> RM level 4 rejected)
+        UserResponse createdRmUnderBh = userService.createUser(buildCreateUser(
+                "RMOK_" + tag, rmRole.getId(), desigRm.getId(), bhUser.getId()));
+        assertThat(createdRmUnderBh.getReportingManagerId()).isEqualTo(bhUser.getId());
+        assertThatThrownBy(() -> userService.createUser(buildCreateUser(
+                "RMFAIL_" + tag, rmRole.getId(), desigRm.getId(), rmManager.getId())))
+                .isInstanceOf(BadRequestException.class);
+    }
+
     private CreateUserRequest buildCreateUser(String empCode, Long roleId, Long desigId, Long managerId) {
         return CreateUserRequest.builder()
                 .employeeCode(empCode)

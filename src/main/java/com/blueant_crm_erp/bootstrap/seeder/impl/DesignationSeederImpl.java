@@ -70,6 +70,7 @@ public class DesignationSeederImpl implements BootstrapSeeder {
         
         // Sales
         designations.add(buildDesignation("Business Head", BootstrapConstants.DESIG_BH, 1, salesDept));
+        designations.add(buildDesignation("Sales Management Head", BootstrapConstants.DESIG_SMH, 1, salesDept));
         designations.add(buildDesignation("Team Leader", BootstrapConstants.DESIG_TL, 3, salesDept));
         designations.add(buildDesignation("Sales Coordinator", BootstrapConstants.DESIG_SC, 4, salesDept));
         designations.add(buildDesignation("Sales Manager", BootstrapConstants.DESIG_SM, 2, salesDept));

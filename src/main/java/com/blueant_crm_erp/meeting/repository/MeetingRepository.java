@@ -17,7 +17,8 @@ import java.util.Optional;
 
 @Repository
 public interface MeetingRepository extends JpaRepository<Meeting, Long>,
-        JpaSpecificationExecutor<Meeting> {
+        JpaSpecificationExecutor<Meeting>,
+        MeetingDashboardRepositoryCustom {
 
     /**
      * Find by Meeting Code

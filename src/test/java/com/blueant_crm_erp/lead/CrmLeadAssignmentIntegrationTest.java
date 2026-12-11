@@ -127,7 +127,7 @@ public class CrmLeadAssignmentIntegrationTest {
         rmUser = getOrCreateUser("RM_TEST_USER", BootstrapConstants.ROLE_RELATIONSHIP_MANAGER, BootstrapConstants.DESIG_RM, "RmUser", null);
         scUser = getOrCreateUser("SC_TEST_USER", BootstrapConstants.ROLE_SALES_COORDINATOR, BootstrapConstants.DESIG_SC, "ScUser", null);
         smUser = getOrCreateUser("SM_TEST_USER", BootstrapConstants.ROLE_SALES_MANAGER, BootstrapConstants.DESIG_SM, "SmUser", null);
-        tlUser = getOrCreateUser("TL_TEST_USER", BootstrapConstants.ROLE_TEAM_LEADER, BootstrapConstants.DESIG_TL, "TlUser", null);
+        tlUser = getOrCreateUser("TL_TEST_USER", BootstrapConstants.ROLE_SM_TL, BootstrapConstants.DESIG_TL, "TlUser", null);
 
         // Dedicated CRM Onboarding User: Dept = CRM (2), Role = CRM_ONBOARDING (9), Desig = CRM_ONBOARDING (7)
         crmUser = getOrCreateUser("CRM_TEST_USER", BootstrapConstants.ROLE_CRM_ONBOARDING, BootstrapConstants.DESIG_CRM_ONBOARDING, "CrmUser", BootstrapConstants.DEPT_CRM);

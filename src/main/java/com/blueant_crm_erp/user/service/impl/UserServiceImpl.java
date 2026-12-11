@@ -1,10 +1,12 @@
 package com.blueant_crm_erp.user.service.impl;
 
+import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
 import com.blueant_crm_erp.common.dto.response.PageResponse;
 import com.blueant_crm_erp.common.enums.Gender;
 import com.blueant_crm_erp.common.enums.Status;
 import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.exception.common.ResourceNotFoundException;
+import com.blueant_crm_erp.role.entity.Role;
 import com.blueant_crm_erp.role.repository.RoleRepository;
 import com.blueant_crm_erp.user.dto.request.ChangePasswordRequest;
 import com.blueant_crm_erp.user.dto.request.ChangeUserStatusRequest;
@@ -39,7 +41,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 @Slf4j
 @Service
@@ -99,8 +104,9 @@ public class UserServiceImpl implements UserService {
             }
         }
         if (request.getReportingManagerId() != null) {
+            userRepository.findAllByIdInAndDeletedFalseForUpdate(List.of(request.getReportingManagerId()));
             User manager = userValidator.validateReportingManager(request.getReportingManagerId());
-            validateHierarchy(user.getDesignation(), manager.getDesignation());
+            userValidator.validateReportingRelationship(user.getRole(), manager, user.getDesignation());
             user.setReportingManager(manager);
         }
 
@@ -118,7 +124,17 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public UserResponse updateUser(Long userId, UpdateUserRequest request) {
         log.info("Updating user with id: {}", userId);
+        if (request.getReportingManagerId() != null) {
+            userValidator.validateReportingManager(userId, request.getReportingManagerId());
+            TreeSet<Long> lockIds = new TreeSet<>(List.of(userId, request.getReportingManagerId()));
+            userRepository.findAllByIdInAndDeletedFalseForUpdate(lockIds);
+        } else {
+            userRepository.findAllByIdInAndDeletedFalseForUpdate(List.of(userId));
+        }
+
         User user = userValidator.validateUser(userId);
+        String previousRoleCode = userValidator.normalizeRoleCode(
+                user.getRole() != null ? user.getRole().getCode() : null);
 
         if (!user.getEmail().equalsIgnoreCase(request.getEmail())) {
             userValidator.validateEmail(request.getEmail());
@@ -129,10 +145,28 @@ public class UserServiceImpl implements UserService {
 
         userMapper.updateEntity(request, user);
 
+        boolean roleChanged = false;
         if (request.getRoleId() != null) {
             userValidator.validateRole(request.getRoleId());
-            user.setRole(roleRepository.findById(request.getRoleId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Role not found")));
+            Role nextRole = roleRepository.findById(request.getRoleId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Role not found"));
+            String nextRoleCode = userValidator.normalizeRoleCode(nextRole.getCode());
+            roleChanged = !previousRoleCode.equals(nextRoleCode);
+            if (roleChanged
+                    && (BootstrapConstants.ROLE_SM_TL.equals(previousRoleCode)
+                        || BootstrapConstants.ROLE_SM_HEAD.equals(previousRoleCode))) {
+                boolean hasActiveSmReportees = userRepository.existsActiveDirectReporteeWithRoles(
+                        userId,
+                        Status.ACTIVE,
+                        Set.of(BootstrapConstants.ROLE_SALES_MANAGER, BootstrapConstants.ROLE_SM_TL)
+                );
+                if (hasActiveSmReportees) {
+                    throw new BadRequestException(
+                            "Cannot change role while active Sales Management reportees still report to this user."
+                    );
+                }
+            }
+            user.setRole(nextRole);
         }
         if (request.getDepartmentId() != null) {
             user.setDepartment(userValidator.validateDepartment(request.getDepartmentId()));
@@ -153,11 +187,13 @@ public class UserServiceImpl implements UserService {
             }
         }
         if (request.getReportingManagerId() != null) {
-            userValidator.validateReportingManager(userId, request.getReportingManagerId());
             User manager = userValidator.validateReportingManager(request.getReportingManagerId());
-            validateHierarchy(user.getDesignation(), manager.getDesignation());
+            userValidator.validateReportingRelationship(user.getRole(), manager, user.getDesignation());
             validateCyclicReporting(userId, manager);
             user.setReportingManager(manager);
+        } else if (roleChanged && user.getReportingManager() != null) {
+            User existingManager = userValidator.validateReportingManager(user.getReportingManager().getId());
+            userValidator.validateReportingRelationship(user.getRole(), existingManager, user.getDesignation());
         }
 
         user = userRepository.save(user);
@@ -340,32 +376,22 @@ public class UserServiceImpl implements UserService {
     // =========================================================================
 
     /**
-     * Validates that the reporting manager's designation hierarchy level is
-     * strictly higher than the user's designation hierarchy level.
-     * Skipped when either designation or hierarchy level is {@code null}.
-     */
-    private void validateHierarchy(Designation userDesignation, Designation managerDesignation) {
-        if (userDesignation == null || managerDesignation == null) {
-            return;
-        }
-        Integer userLevel    = userDesignation.getHierarchyLevel();
-        Integer managerLevel = managerDesignation.getHierarchyLevel();
-        if (userLevel != null && managerLevel != null && managerLevel >= userLevel) {
-            throw new BadRequestException("Reporting manager must be at a higher hierarchy level.");
-        }
-    }
-
-    /**
      * Validates that assigning the given manager does not create a cyclic
-     * reporting chain (e.g. A → B → A).
+     * reporting chain (e.g. A -> B -> A) by walking fresh DB parent pointers.
      */
     private void validateCyclicReporting(Long userId, User manager) {
-        User currentManager = manager;
-        while (currentManager != null) {
-            if (userId.equals(currentManager.getId())) {
+        Set<Long> visited = new HashSet<>();
+        Long currentId = manager != null ? manager.getId() : null;
+        int depth = 0;
+        while (currentId != null && depth < 50) {
+            if (userId.equals(currentId)) {
                 throw new BadRequestException("Cyclic reporting structure detected.");
             }
-            currentManager = currentManager.getReportingManager();
+            if (!visited.add(currentId)) {
+                throw new BadRequestException("Cyclic reporting structure detected.");
+            }
+            currentId = userRepository.findReportingManagerIdByUserIdAndDeletedFalse(currentId).orElse(null);
+            depth++;
         }
     }
 }

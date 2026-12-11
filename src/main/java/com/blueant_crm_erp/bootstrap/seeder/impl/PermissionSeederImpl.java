@@ -67,6 +67,11 @@ public class PermissionSeederImpl implements BootstrapSeeder {
         }
         permissions.add(buildPermission("MEETING_VERIFY", "Verify Meeting", "MEETING"));
         permissions.add(buildPermission("PHYSICAL_LEAD_ASSIGN", "Assign Physical Lead", "LEAD"));
+        permissions.add(buildPermission("MEETING_DASHBOARD_OWN", "View Own Meeting Dashboard", "MEETING"));
+        permissions.add(buildPermission("MEETING_DASHBOARD_TEAM", "View Team Meeting Dashboard", "MEETING"));
+        permissions.add(buildPermission("MEETING_DASHBOARD_HIERARCHY", "View Hierarchy Meeting Dashboard", "MEETING"));
+        permissions.add(buildPermission("MEETING_TEAM_MEMBER_VIEW", "View Team Member Meeting Metrics", "MEETING"));
+        permissions.add(buildPermission("MEETING_TL_MEMBER_VIEW", "View SM TL Team Metrics", "MEETING"));
 
         List<Permission> permissionsToSave = new ArrayList<>();
 

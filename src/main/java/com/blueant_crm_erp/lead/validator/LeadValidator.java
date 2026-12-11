@@ -112,6 +112,10 @@ public class LeadValidator {
                 upperRole.equals("ROLE_" + BootstrapConstants.ROLE_PC_COORDINATOR) ||
                 upperRole.equals(BootstrapConstants.ROLE_SALES_MANAGER) ||
                 upperRole.equals("ROLE_" + BootstrapConstants.ROLE_SALES_MANAGER) ||
+                upperRole.equals(BootstrapConstants.ROLE_SM_TL) ||
+                upperRole.equals("ROLE_" + BootstrapConstants.ROLE_SM_TL) ||
+                upperRole.equals(BootstrapConstants.ROLE_SM_HEAD) ||
+                upperRole.equals("ROLE_" + BootstrapConstants.ROLE_SM_HEAD) ||
                 upperRole.equals(BootstrapConstants.ROLE_TEAM_LEADER) ||
                 upperRole.equals("ROLE_" + BootstrapConstants.ROLE_TEAM_LEADER) ||
                 upperRole.equals(BootstrapConstants.ROLE_BUSINESS_HEAD) ||

@@ -2,6 +2,7 @@ package com.blueant_crm_erp.meeting.specification;
 
 import com.blueant_crm_erp.common.enums.Status;
 import com.blueant_crm_erp.lead.entity.Lead;
+import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingSearchRequest;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.entity.MeetingVerification;
@@ -12,9 +13,11 @@ import com.blueant_crm_erp.meeting.enums.SalesRole;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
 import com.blueant_crm_erp.user.entity.User;
 import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
+import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.util.StringUtils;
@@ -379,6 +382,98 @@ public final class MeetingSearchSpecification {
         }
 
         return spec;
+    }
+
+    /**
+     * Builds predicates shared between grouped dashboard aggregations and paginated
+     * dashboard meeting queries. Uses explicit scoped employee IDs resolved server-side.
+     */
+    public static List<Predicate> buildDashboardPredicates(
+            CriteriaBuilder cb,
+            Root<Meeting> root,
+            Join<Meeting, MeetingVerification> verifJoin,
+            Set<Long> scopedEmployeeIds,
+            MeetingDashboardRequest request) {
+        List<Predicate> predicates = new ArrayList<>();
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
+            predicates.add(cb.disjunction());
+            return predicates;
+        }
+
+        MeetingDashboardRequest req = request != null ? request : new MeetingDashboardRequest();
+        Set<MeetingStatus> meetingStatuses = MeetingSearchCriteriaHelper.mergeEnums(
+                req.getMeetingStatus(), req.getMeetingStatuses());
+        Set<VerificationStatus> verificationStatuses = MeetingSearchCriteriaHelper.mergeEnums(
+                req.getVerificationStatus(), req.getVerificationStatuses());
+        Set<MeetingType> meetingTypes = MeetingSearchCriteriaHelper.mergeEnums(
+                null, req.getMeetingTypes());
+
+        predicates.add(cb.equal(root.get("status"), Status.ACTIVE));
+        predicates.add(root.get("assignedEmployee").get("id").in(scopedEmployeeIds));
+
+        MeetingSearchCriteriaHelper.applyLocalDateFilter(
+                predicates, cb, root.get("meetingDate"), null, req.getFromDate(), req.getToDate());
+
+        if (!meetingStatuses.isEmpty()) {
+            predicates.add(root.get("meetingStatus").in(meetingStatuses));
+        }
+
+        if (!verificationStatuses.isEmpty()) {
+            Join<Meeting, MeetingVerification> effectiveVerif = verifJoin != null
+                    ? verifJoin
+                    : MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "verification");
+            predicates.add(effectiveVerif.get("verificationStatus").in(verificationStatuses));
+        }
+
+        if (!meetingTypes.isEmpty()) {
+            predicates.add(root.get("meetingType").in(meetingTypes));
+        }
+
+        String kwPattern = MeetingSearchCriteriaHelper.escapeLikeLowerPattern(req.getKeyword());
+        if (kwPattern != null) {
+            Join<Meeting, Lead> leadJoin = MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "lead");
+            Join<Meeting, User> empJoin = MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "assignedEmployee");
+            Expression<String> fullExpr = cb.concat(
+                    cb.concat(cb.lower(empJoin.get("firstName")), " "),
+                    cb.lower(empJoin.get("lastName"))
+            );
+            predicates.add(cb.or(
+                    cb.like(cb.lower(root.get("meetingCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(cb.lower(leadJoin.get("clientName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(cb.lower(leadJoin.get("leadCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(cb.lower(leadJoin.get("mobileNumber")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(cb.lower(empJoin.get("employeeCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(cb.lower(empJoin.get("firstName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(cb.lower(empJoin.get("lastName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
+                    cb.like(fullExpr, kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR)
+            ));
+        }
+
+        return predicates;
+    }
+
+    /**
+     * Read-only specification for paginated role-scoped Prospect Meeting dashboard lists.
+     */
+    public static Specification<Meeting> buildDashboardSearch(
+            MeetingDashboardRequest request,
+            Set<Long> scopedEmployeeIds,
+            Sort effectiveSort) {
+        return (root, query, cb) -> {
+            List<Predicate> predicates = buildDashboardPredicates(cb, root, null, scopedEmployeeIds, request);
+
+            MeetingSearchCriteriaHelper.applyCriteriaSort(cb, query, effectiveSort, key ->
+                    resolveProspectSortExpressions(
+                            key,
+                            root,
+                            MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "lead"),
+                            MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "assignedEmployee"),
+                            null
+                    )
+            );
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
     }
 
 }

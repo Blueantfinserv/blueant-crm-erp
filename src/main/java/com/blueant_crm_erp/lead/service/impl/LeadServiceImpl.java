@@ -369,6 +369,10 @@ public class LeadServiceImpl implements LeadService {
                                a.getAuthority().equalsIgnoreCase("BUSINESS_HEAD") ||
                                a.getAuthority().equalsIgnoreCase("ROLE_SALES_MANAGER") ||
                                a.getAuthority().equalsIgnoreCase("SALES_MANAGER") ||
+                               a.getAuthority().equalsIgnoreCase("ROLE_SM_TL") ||
+                               a.getAuthority().equalsIgnoreCase("SM_TL") ||
+                               a.getAuthority().equalsIgnoreCase("ROLE_SM_HEAD") ||
+                               a.getAuthority().equalsIgnoreCase("SM_HEAD") ||
                                a.getAuthority().equalsIgnoreCase("ROLE_TEAM_LEADER") ||
                                a.getAuthority().equalsIgnoreCase("TEAM_LEADER") ||
                                a.getAuthority().equalsIgnoreCase("ROLE_CRM_ONBOARDING") ||
@@ -380,6 +384,7 @@ public class LeadServiceImpl implements LeadService {
                 if (roleCode.equals("ADMIN") || roleCode.equals("SUPER_ADMIN") ||
                     roleCode.equals("PC_COORDINATOR") || roleCode.equals("SALES_COORDINATOR") ||
                     roleCode.equals("BUSINESS_HEAD") || roleCode.equals("SALES_MANAGER") ||
+                    roleCode.equals("SM_TL") || roleCode.equals("SM_HEAD") ||
                     roleCode.equals("TEAM_LEADER") || roleCode.equals("CRM_ONBOARDING")) {
                     hasElevated = true;
                 }

@@ -85,7 +85,24 @@ public class RolePermissionSeederImpl implements BootstrapSeeder {
                 if (role.getCode().equals(BootstrapConstants.ROLE_SUPER_ADMIN)) {
                     shouldMap = true;
                 } else if (role.getCode().equals(BootstrapConstants.ROLE_ADMIN)) {
-                    if (p.getCode().equals("PHYSICAL_LEAD_ASSIGN") || p.getCode().contains("_READ")) {
+                    if (p.getCode().equals("PHYSICAL_LEAD_ASSIGN") || p.getCode().contains("_READ")
+                            || p.getCode().startsWith("MEETING_DASHBOARD_")
+                            || p.getCode().equals("MEETING_TEAM_MEMBER_VIEW")
+                            || p.getCode().equals("MEETING_TL_MEMBER_VIEW")) {
+                        shouldMap = true;
+                    }
+                } else if (role.getCode().equals(BootstrapConstants.ROLE_SM_HEAD)) {
+                    if (p.getCode().contains("_READ")
+                            || p.getCode().startsWith("MEETING_DASHBOARD_")
+                            || p.getCode().equals("MEETING_TEAM_MEMBER_VIEW")
+                            || p.getCode().equals("MEETING_TL_MEMBER_VIEW")) {
+                        shouldMap = true;
+                    }
+                } else if (role.getCode().equals(BootstrapConstants.ROLE_SM_TL)) {
+                    if (p.getCode().contains("_READ")
+                            || p.getCode().equals("MEETING_DASHBOARD_OWN")
+                            || p.getCode().equals("MEETING_DASHBOARD_TEAM")
+                            || p.getCode().equals("MEETING_TEAM_MEMBER_VIEW")) {
                         shouldMap = true;
                     }
                 } else if (role.getCode().equals(BootstrapConstants.ROLE_PC_COORDINATOR)) {

@@ -1,9 +1,11 @@
 package com.blueant_crm_erp.user.validator;
 
+import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
+import com.blueant_crm_erp.common.enums.Status;
 import com.blueant_crm_erp.exception.common.BadRequestException;
-
 import com.blueant_crm_erp.exception.common.DuplicateResourceException;
 import com.blueant_crm_erp.exception.common.ResourceNotFoundException;
+import com.blueant_crm_erp.role.entity.Role;
 import com.blueant_crm_erp.role.repository.RoleRepository;
 import com.blueant_crm_erp.user.entity.Department;
 import com.blueant_crm_erp.user.entity.Designation;
@@ -15,6 +17,9 @@ import com.blueant_crm_erp.user.repository.TeamRepository;
 import com.blueant_crm_erp.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * =============================================================================
@@ -171,6 +176,85 @@ public class UserValidator {
                     "User cannot report to himself."
             );
         }
+    }
+
+    /**
+     * Validates role-aware reporting relationships for the Sales Management chain
+     * (SALES_MANAGER -> SM_TL -> SM_HEAD) while preserving designation hierarchy checks
+     * for all unrelated roles.
+     */
+    public void validateReportingRelationship(
+            Role userRole,
+            User manager,
+            Designation userDesignation
+    ) {
+        if (manager == null) {
+            return;
+        }
+        String userRoleCode = normalizeRoleCode(userRole != null ? userRole.getCode() : null);
+        String managerRoleCode = normalizeRoleCode(manager.getRole() != null ? manager.getRole().getCode() : null);
+
+        if (BootstrapConstants.ROLE_SALES_MANAGER.equals(userRoleCode)) {
+            if (!Status.ACTIVE.equals(manager.getStatus())
+                    || !BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)) {
+                throw new BadRequestException(
+                        "SALES_MANAGER must report strictly to an active SM_TL user."
+                );
+            }
+            return;
+        }
+
+        if (BootstrapConstants.ROLE_SM_TL.equals(userRoleCode)) {
+            if (!Status.ACTIVE.equals(manager.getStatus())
+                    || !BootstrapConstants.ROLE_SM_HEAD.equals(managerRoleCode)) {
+                throw new BadRequestException(
+                        "SM_TL must report strictly to an active SM_HEAD user."
+                );
+            }
+            return;
+        }
+
+        if (BootstrapConstants.ROLE_SM_HEAD.equals(userRoleCode)) {
+            if (!Status.ACTIVE.equals(manager.getStatus())) {
+                throw new BadRequestException("Reporting manager for SM_HEAD must be ACTIVE.");
+            }
+            if (BootstrapConstants.ROLE_SALES_MANAGER.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_SM_HEAD.equals(managerRoleCode)) {
+                throw new BadRequestException(
+                        "SM_HEAD cannot report to SALES_MANAGER, SM_TL, or another SM_HEAD."
+                );
+            }
+            Set<String> allowedExecutives = Set.of(
+                    BootstrapConstants.ROLE_BUSINESS_HEAD,
+                    BootstrapConstants.ROLE_ADMIN,
+                    BootstrapConstants.ROLE_SUPER_ADMIN
+            );
+            if (allowedExecutives.contains(managerRoleCode)) {
+                return;
+            }
+        }
+
+        validateDesignationHierarchy(userDesignation, manager.getDesignation());
+    }
+
+    public void validateDesignationHierarchy(Designation userDesignation, Designation managerDesignation) {
+        if (userDesignation == null || managerDesignation == null) {
+            return;
+        }
+        Integer userLevel = userDesignation.getHierarchyLevel();
+        Integer managerLevel = managerDesignation.getHierarchyLevel();
+        if (userLevel != null && managerLevel != null && managerLevel >= userLevel) {
+            throw new BadRequestException("Reporting manager must be at a higher hierarchy level.");
+        }
+    }
+
+    public String normalizeRoleCode(String roleCode) {
+        if (roleCode == null) {
+            return "";
+        }
+        String normalized = roleCode.trim().toUpperCase(Locale.ROOT);
+        return normalized.startsWith("ROLE_") ? normalized.substring(5) : normalized;
     }
 
 }

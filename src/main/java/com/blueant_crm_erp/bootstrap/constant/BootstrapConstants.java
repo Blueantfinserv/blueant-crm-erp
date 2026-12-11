@@ -109,6 +109,7 @@ public final class BootstrapConstants {
     // =========================================================================
 
     public static final String DESIG_BH = "BH";
+    public static final String DESIG_SMH = "SMH";
     public static final String DESIG_TL = "TL";
     public static final String DESIG_SC = "SC";
     public static final String DESIG_SM = "SM";

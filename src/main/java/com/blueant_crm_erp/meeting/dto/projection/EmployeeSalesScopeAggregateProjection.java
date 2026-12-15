@@ -28,6 +28,7 @@ public record EmployeeSalesScopeAggregateProjection(
         long conversionsMonth0,
         long conversionsMonth1,
         long conversionsMonth2,
-        long conversionsMonth3
+        long conversionsMonth3,
+        long pendingTask
 ) {
 }

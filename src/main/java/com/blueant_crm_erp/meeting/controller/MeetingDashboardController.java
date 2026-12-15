@@ -44,6 +44,8 @@ public class MeetingDashboardController {
                     + "Completed meeting cards count ACTIVE non-deleted meetings with meeting_status=COMPLETED, meeting_conducted=CONDUCTED, "
                     + "and meeting_mode in (PHYSICAL, ONLINE, PHONE) without requiring PC verification (preserving SM completedMeetings parity). "
                     + "Clients Made counts are anchored on immutable first Lead->CONVERTED event timestamps (converted_at & converted_sales_person_id). "
+                    + "pendingTask combines non-overdue eligible pending leads without an active scheduled FOLLOW_UP meeting "
+                    + "plus eligible active scheduled/rescheduled FOLLOW_UP meeting tasks on eligible non-overdue prospects without double counting. "
                     + "Note: legacy filters (meetingStatuses, verificationStatuses, meetingTypes, meetingConducted) apply only to legacy meeting counters, "
                     + "while teamMetrics/ownDashboardMetrics use hierarchy scope, keyword, meetingModes, and optional fromDate/toDate for 4+ completed meetings.")
     public ApiResponse<MeetingDashboardSummaryResponse> getDashboardSummary(

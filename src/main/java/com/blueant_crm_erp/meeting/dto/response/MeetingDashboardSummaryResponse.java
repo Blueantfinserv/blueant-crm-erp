@@ -84,6 +84,10 @@ public class MeetingDashboardSummaryResponse {
         private long totalLeads;
         private long pendingLeads;
         private long overdueLeads;
+        @Schema(description = "Non-overlapping count of eligible pending actionable leads without an active "
+                + "scheduled FOLLOW_UP meeting plus eligible active scheduled/rescheduled FOLLOW_UP meeting tasks "
+                + "whose parent prospect is eligible and not overdue.")
+        private long pendingTask;
         private MeetingPeriodMetrics meetings;
         private ClientConversionMetrics conversions;
         private ContactStatus30DaysMetrics last30DaysContactStatus;

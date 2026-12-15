@@ -202,10 +202,12 @@ class SalesTlDashboardAggregationIntegrationTest {
         // Team totalLeads excludes smTl1's own lead, RM lead, Disabled SM lead, and otherSm's lead
         assertThat(teamMetrics.path("totalLeads").asLong()).isEqualTo(1L);
         assertThat(teamMetrics.path("pendingLeads").asLong()).isEqualTo(1L);
+        assertThat(teamMetrics.path("pendingTask").asLong()).isEqualTo(1L);
 
         // Caller own metrics stay cleanly separated
         assertThat(ownDashboardMetrics.path("totalMembers").asInt()).isEqualTo(1);
         assertThat(ownDashboardMetrics.path("totalLeads").asLong()).isEqualTo(1L);
+        assertThat(ownDashboardMetrics.path("pendingTask").asLong()).isEqualTo(1L);
 
         // Member performance returns strictly sm1 and sm2 (not rmUnderTl1, scUnderTl1, disabledSm, lockedSm, smTl1)
         JsonNode members = postJson(tlToken, "/v1/meetings/dashboard/member-performance", new MeetingDashboardRequest())
@@ -219,6 +221,7 @@ class SalesTlDashboardAggregationIntegrationTest {
         JsonNode headSummary = postJson(headToken, "/v1/meetings/dashboard/summary", new MeetingDashboardRequest());
         assertThat(headSummary.path("data").path("teamMetrics").path("totalMembers").asInt()).isEqualTo(3);
         assertThat(headSummary.path("data").path("teamMetrics").path("totalLeads").asLong()).isEqualTo(2L);
+        assertThat(headSummary.path("data").path("teamMetrics").path("pendingTask").asLong()).isEqualTo(2L);
 
         // Cross-hierarchy filter (smTl1 requesting otherSm) must fail with 403 across summary & drill-downs
         MeetingDashboardRequest crossSummary = MeetingDashboardRequest.builder().smEmployeeId(otherSm.getId()).build();
@@ -337,6 +340,8 @@ class SalesTlDashboardAggregationIntegrationTest {
         assertThat(tm.path("overdueLeads").asLong()).isEqualTo(2L);
         assertThat(tm.path("pendingLeads").asLong() + tm.path("overdueLeads").asLong())
                 .isEqualTo(tm.path("totalLeads").asLong());
+        // Lead B (rescheduled follow-up), Lead D (no follow-up), Lead E (no scheduled follow-up), Lead F (scheduled follow-up) -> 4 pending tasks
+        assertThat(tm.path("pendingTask").asLong()).isEqualTo(4L);
 
         // Last 30 days contact status: Not Met = B, C (2); Once Met = A, D, F (3); Twice+ = E (1)
         JsonNode cs = tm.path("last30DaysContactStatus");
@@ -597,6 +602,181 @@ class SalesTlDashboardAggregationIntegrationTest {
                 .build();
         JsonNode kwMeetings = postJson(tlToken, "/v1/meetings/dashboard/meetings?page=0&size=20", nullLastNameKw);
         assertThat(kwMeetings.path("data").path("totalElements").asLong()).isEqualTo(1L);
+    }
+
+    @Test
+    void pendingTask_deduplicatesLeadAndFollowUp_andEnforcesExclusionsAndHierarchyScope() throws Exception {
+        LocalDate today = DateTimeUtil.today(applicationClock);
+
+        // --- SM1 (under SM_TL1) ---
+        // 1. Pending actionable lead without any scheduled follow-up -> +1
+        createLeadAssigned(sm1, "PendNoFollowUp", LeadStatus.ASSIGNED, DuplicateLeadStatus.ORIGINAL, today, null, false);
+
+        // 1b. Pending lead with an active INTRO meeting (not FOLLOW_UP) -> +1
+        Lead pendIntro = createLeadAssigned(sm1, "PendIntroOnly", LeadStatus.MEETING_SCHEDULED,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(pendIntro, sm1, 1, MeetingMode.PHYSICAL, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // 2. Pending lead with 1 active scheduled FOLLOW_UP -> counted ONCE (+1, not 2)
+        Lead pendOneFollowUp = createLeadAssigned(sm1, "PendOneFollowUp", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(pendOneFollowUp, sm1, 1, MeetingMode.PHYSICAL, today.minusDays(2),
+                MeetingStatus.COMPLETED, MeetingConductStatus.CONDUCTED);
+        createMeeting(pendOneFollowUp, sm1, 2, MeetingMode.ONLINE, today.plusDays(2),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // 3. Pending lead with 2 active scheduled/rescheduled FOLLOW_UPs -> task-level counts 2 (no extra lead count)
+        Lead pendTwoFollowUps = createLeadAssigned(sm1, "PendTwoFollowUps", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(pendTwoFollowUps, sm1, 1, MeetingMode.PHYSICAL, today.minusDays(3),
+                MeetingStatus.COMPLETED, MeetingConductStatus.CONDUCTED);
+        createMeeting(pendTwoFollowUps, sm1, 2, MeetingMode.PHONE, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+        createMeeting(pendTwoFollowUps, sm1, 3, MeetingMode.ONLINE, today.plusDays(4),
+                MeetingStatus.RESCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // 4. Overdue lead without follow-up (16 days old) -> excluded (0)
+        createLeadAssigned(sm1, "OverdueNoFollowUp", LeadStatus.ASSIGNED, DuplicateLeadStatus.ORIGINAL,
+                today.minusDays(16), today.minusDays(16).atTime(9, 0), false);
+
+        // Total SM1: pendingTask = 1 + 1 + 1 + 2 = 5, pendingLeads = 4
+
+        // --- SM2 (under SM_TL1) ---
+        // 5. Pending lead whose FOLLOW_UP meeting is COMPLETED -> completed meeting excluded; pending lead counts once (+1)
+        Lead pendCompletedFollowUp = createLeadAssigned(sm2, "PendCompletedFollowUp", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(pendCompletedFollowUp, sm2, 1, MeetingMode.PHYSICAL, today.minusDays(3),
+                MeetingStatus.COMPLETED, MeetingConductStatus.CONDUCTED);
+        createMeeting(pendCompletedFollowUp, sm2, 2, MeetingMode.PHONE, today.minusDays(1),
+                MeetingStatus.COMPLETED, MeetingConductStatus.CONDUCTED);
+
+        // 6. Removed and deleted leads with active scheduled FOLLOW_UP -> both lead and meeting excluded (0)
+        Lead removedWithFollowUp = createLeadAssigned(sm2, "RemovedWithFollowUp", LeadStatus.REMOVED,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(removedWithFollowUp, sm2, 2, MeetingMode.ONLINE, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+        Lead deletedWithFollowUp = createLeadAssigned(sm2, "DeletedWithFollowUp", LeadStatus.ASSIGNED,
+                DuplicateLeadStatus.ORIGINAL, today, null, true);
+        createMeeting(deletedWithFollowUp, sm2, 2, MeetingMode.ONLINE, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // 7. Pending lead whose scheduled FOLLOW_UP meeting is deleted -> deleted meeting excluded; lead counts once (+1)
+        Lead pendDeletedFollowUp = createLeadAssigned(sm2, "PendDeletedFollowUp", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(pendDeletedFollowUp, sm2, 1, MeetingMode.PHYSICAL, today.minusDays(2),
+                MeetingStatus.COMPLETED, MeetingConductStatus.CONDUCTED);
+        Meeting deletedFollowUp = createMeeting(pendDeletedFollowUp, sm2, 2, MeetingMode.ONLINE, today.plusDays(3),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+        deletedFollowUp.setDeleted(true);
+        meetingRepository.save(deletedFollowUp);
+
+        // 8. Ineligible prospect statuses with active scheduled FOLLOW_UP -> excluded (0)
+        Lead convertedWithFollowUp = createLeadAssigned(sm2, "ConvertedFollowUp", LeadStatus.CONVERTED,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(convertedWithFollowUp, sm2, 2, MeetingMode.PHYSICAL, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+        Lead notInterestedWithFollowUp = createLeadAssigned(sm2, "NotIntFollowUp", LeadStatus.NOT_INTERESTED,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(notInterestedWithFollowUp, sm2, 2, MeetingMode.PHYSICAL, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+        Lead dupWithFollowUp = createLeadAssigned(sm2, "DupFollowUp", LeadStatus.ASSIGNED,
+                DuplicateLeadStatus.DUPLICATE, today, null, false);
+        createMeeting(dupWithFollowUp, sm2, 2, MeetingMode.PHYSICAL, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // 9. Overdue parent lead (20 days old, no verified meeting) with active scheduled FOLLOW_UP -> excluded (0)
+        Lead overdueParentWithFollowUp = createLeadAssigned(sm2, "OverdueWithFollowUp", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today.minusDays(20), today.minusDays(20).atTime(9, 0), false);
+        createMeeting(overdueParentWithFollowUp, sm2, 1, MeetingMode.PHYSICAL, today.minusDays(19),
+                MeetingStatus.COMPLETED, MeetingConductStatus.CONDUCTED);
+        createMeeting(overdueParentWithFollowUp, sm2, 2, MeetingMode.ONLINE, today.plusDays(2),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // Total SM2: pendingTask = 1 + 1 = 2, pendingLeads = 2
+
+        // --- Caller SM_TL1 own records -> excluded from teamMetrics, exposed in ownDashboardMetrics (2) ---
+        createLeadAssigned(smTl1, "TlOwnNoFollowUp", LeadStatus.ASSIGNED, DuplicateLeadStatus.ORIGINAL, today, null, false);
+        Lead tlOwnFollowUp = createLeadAssigned(smTl1, "TlOwnWithFollowUp", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(tlOwnFollowUp, smTl1, 2, MeetingMode.PHONE, today.plusDays(2),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        // --- Other TL's SM (otherSm) -> isolated from SM1 and SM_TL1, included in SM_HEAD (3) ---
+        createLeadAssigned(otherSm, "OtherSmNoFollowUp1", LeadStatus.ASSIGNED, DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createLeadAssigned(otherSm, "OtherSmNoFollowUp2", LeadStatus.ASSIGNED, DuplicateLeadStatus.ORIGINAL, today, null, false);
+        Lead otherSmFollowUp = createLeadAssigned(otherSm, "OtherSmWithFollowUp", LeadStatus.WORK_IN_PROGRESS,
+                DuplicateLeadStatus.ORIGINAL, today, null, false);
+        createMeeting(otherSmFollowUp, otherSm, 2, MeetingMode.ONLINE, today.plusDays(1),
+                MeetingStatus.SCHEDULED, MeetingConductStatus.NOT_CONDUCTED);
+
+        flushAndClear();
+
+        // 10. SM caller sees strictly own scope (5) and gets 403 on team-performance
+        String sm1Token = bearerToken(sm1);
+        JsonNode sm1Summary = postJson(sm1Token, "/v1/meetings/dashboard/summary", new MeetingDashboardRequest());
+        assertThat(sm1Summary.path("data").path("teamMetrics").path("pendingTask").asLong()).isEqualTo(5L);
+        assertThat(sm1Summary.path("data").path("ownDashboardMetrics").path("pendingTask").asLong()).isEqualTo(5L);
+        assertThat(sm1Summary.path("data").path("teamMetrics").path("pendingLeads").asLong()).isEqualTo(4L);
+        mockMvc.perform(post("/v1/meetings/dashboard/team-performance")
+                        .header("Authorization", sm1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        // 11. SM_TL caller sees authorized direct SMs only (SM1=5 + SM2=2 -> 7), ownDashboardMetrics = 2
+        String tlToken = bearerToken(smTl1);
+        JsonNode tlSummary = postJson(tlToken, "/v1/meetings/dashboard/summary", new MeetingDashboardRequest());
+        assertThat(tlSummary.path("data").path("teamMetrics").path("pendingTask").asLong()).isEqualTo(7L);
+        assertThat(tlSummary.path("data").path("teamMetrics").path("pendingLeads").asLong()).isEqualTo(6L);
+        assertThat(tlSummary.path("data").path("ownDashboardMetrics").path("pendingTask").asLong()).isEqualTo(2L);
+
+        JsonNode tlMembers = postJson(tlToken, "/v1/meetings/dashboard/member-performance", new MeetingDashboardRequest()).path("data");
+        assertThat(tlMembers).hasSize(2);
+        for (JsonNode m : tlMembers) {
+            if (m.path("employeeId").asLong() == sm1.getId()) {
+                assertThat(m.path("pendingTask").asLong()).isEqualTo(5L);
+                assertThat(m.path("pendingLeads").asLong()).isEqualTo(4L);
+            } else {
+                assertThat(m.path("employeeId").asLong()).isEqualTo(sm2.getId());
+                assertThat(m.path("pendingTask").asLong()).isEqualTo(2L);
+                assertThat(m.path("pendingLeads").asLong()).isEqualTo(2L);
+            }
+        }
+
+        JsonNode tlTeams = postJson(tlToken, "/v1/meetings/dashboard/team-performance", new MeetingDashboardRequest()).path("data");
+        assertThat(tlTeams).hasSize(1);
+        assertThat(tlTeams.get(0).path("pendingTask").asLong()).isEqualTo(7L);
+
+        // 12. SM_HEAD caller sees authorized descendants (SM_TL1 team=7 + otherTL team=3 -> 10), own=0
+        String headToken = bearerToken(smHead);
+        JsonNode headSummary = postJson(headToken, "/v1/meetings/dashboard/summary", new MeetingDashboardRequest());
+        assertThat(headSummary.path("data").path("teamMetrics").path("pendingTask").asLong()).isEqualTo(10L);
+        assertThat(headSummary.path("data").path("ownDashboardMetrics").path("pendingTask").asLong()).isZero();
+
+        JsonNode headTeams = postJson(headToken, "/v1/meetings/dashboard/team-performance", new MeetingDashboardRequest()).path("data");
+        assertThat(headTeams).hasSize(2);
+        for (JsonNode t : headTeams) {
+            if (t.path("smTlId").asLong() == smTl1.getId()) {
+                assertThat(t.path("pendingTask").asLong()).isEqualTo(7L);
+            } else {
+                assertThat(t.path("smTlId").asLong()).isEqualTo(otherTl.getId());
+                assertThat(t.path("pendingTask").asLong()).isEqualTo(3L);
+            }
+        }
+
+        // 13. Cross-hierarchy filter attempts fail with 403
+        MeetingDashboardRequest crossSmReq = MeetingDashboardRequest.builder().smEmployeeId(otherSm.getId()).build();
+        mockMvc.perform(post("/v1/meetings/dashboard/summary")
+                        .header("Authorization", tlToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(crossSmReq)))
+                .andExpect(status().isForbidden());
+
+        // 14. Existing drill-downs remain intact & match backward-compatible pendingLeads (6)
+        assertThat(drilldownTotal(tlToken, ProspectBucket.PENDING, null)).isEqualTo(6L);
+        assertThat(drilldownTotal(tlToken, ProspectBucket.OVERDUE, null)).isEqualTo(2L);
+        assertThat(drilldownTotal(tlToken, ProspectBucket.ALL, null)).isEqualTo(8L);
     }
 
     private long drilldownTotal(String token, ProspectBucket bucket, String keyword) throws Exception {

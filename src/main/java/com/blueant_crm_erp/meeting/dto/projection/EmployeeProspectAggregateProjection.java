@@ -12,6 +12,7 @@ public record EmployeeProspectAggregateProjection(
         long notMetLast30Days,
         long onceMetLast30Days,
         long twiceOrMoreMetLast30Days,
-        long prospectsWithFourPlusMeetings
+        long prospectsWithFourPlusMeetings,
+        long pendingTask
 ) {
 }

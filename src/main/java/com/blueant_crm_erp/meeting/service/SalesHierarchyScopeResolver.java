@@ -50,6 +50,21 @@ public class SalesHierarchyScopeResolver {
 
     @Transactional(readOnly = true)
     public ResolvedHierarchyScope resolveScope(MeetingDashboardRequest request) {
+        MeetingDashboardRequest effectiveReq = request != null ? request : new MeetingDashboardRequest();
+        return resolveScope(
+                effectiveReq.getSmEmployeeId(),
+                effectiveReq.getSmEmployeeIds(),
+                effectiveReq.getSmTlEmployeeId(),
+                effectiveReq.getSmTlEmployeeIds()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public ResolvedHierarchyScope resolveScope(
+            Long smEmployeeId,
+            Collection<Long> smEmployeeIds,
+            Long smTlEmployeeId,
+            Collection<Long> smTlEmployeeIds) {
         HierarchyMemberProjection caller = resolveAuthenticatedCaller();
         String callerRole = normalizeRoleCode(caller.roleCode());
 
@@ -113,9 +128,8 @@ public class SalesHierarchyScopeResolver {
             }
         }
 
-        MeetingDashboardRequest effectiveReq = request != null ? request : new MeetingDashboardRequest();
-        Set<Long> requestedSmIds = mergeIds(effectiveReq.getSmEmployeeId(), effectiveReq.getSmEmployeeIds(), "smEmployeeIds");
-        Set<Long> requestedSmTlIds = mergeIds(effectiveReq.getSmTlEmployeeId(), effectiveReq.getSmTlEmployeeIds(), "smTlEmployeeIds");
+        Set<Long> requestedSmIds = mergeIds(smEmployeeId, smEmployeeIds, "smEmployeeIds");
+        Set<Long> requestedSmTlIds = mergeIds(smTlEmployeeId, smTlEmployeeIds, "smTlEmployeeIds");
 
         Set<Long> authorizedSmTlIdSet = authorizedSmTls.stream()
                 .map(HierarchyMemberProjection::id)
@@ -227,8 +241,9 @@ public class SalesHierarchyScopeResolver {
                         identifier.trim(), identifier.trim(), identifier.trim())
                 .orElseThrow(() -> new AccessDeniedException("Authenticated user not found."));
 
-        if (!Status.ACTIVE.equals(user.getStatus())
+        if (!user.isActive()
                 || user.getRole() == null
+                || user.getRole().isDeleted()
                 || !Status.ACTIVE.equals(user.getRole().getStatus())) {
             throw new AccessDeniedException("Authenticated user or role is inactive.");
         }
@@ -287,5 +302,16 @@ public class SalesHierarchyScopeResolver {
             List<HierarchyMemberProjection> effectiveSms,
             Map<Long, List<HierarchyMemberProjection>> smsBySmTlId
     ) {
+        public Set<Long> effectiveSmIds() {
+            return effectiveSms.stream()
+                    .map(HierarchyMemberProjection::id)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+        }
+
+        public Set<Long> authorizedSmIds() {
+            return authorizedSms.stream()
+                    .map(HierarchyMemberProjection::id)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+        }
     }
 }

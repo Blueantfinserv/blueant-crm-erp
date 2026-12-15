@@ -229,6 +229,10 @@ public interface UserRepository
             WHERE u.reportingManager.id IN :managerIds
               AND u.deleted = false
               AND u.status = :status
+              AND u.accountEnabled = true
+              AND u.accountLocked = false
+              AND r.deleted = false
+              AND r.status = :status
               AND UPPER(r.code) IN :roleCodes
             ORDER BY u.firstName ASC, u.lastName ASC, u.id ASC
             """)
@@ -252,6 +256,9 @@ public interface UserRepository
             WHERE u.id = :userId
               AND u.deleted = false
               AND u.status = :status
+              AND u.accountEnabled = true
+              AND u.accountLocked = false
+              AND r.deleted = false
               AND r.status = :status
             """)
     Optional<HierarchyMemberProjection> findActiveHierarchyProjectionById(
@@ -272,6 +279,9 @@ public interface UserRepository
             JOIN u.role r
             WHERE u.deleted = false
               AND u.status = :status
+              AND u.accountEnabled = true
+              AND u.accountLocked = false
+              AND r.deleted = false
               AND r.status = :status
               AND UPPER(r.code) IN :roleCodes
             ORDER BY u.firstName ASC, u.lastName ASC, u.id ASC

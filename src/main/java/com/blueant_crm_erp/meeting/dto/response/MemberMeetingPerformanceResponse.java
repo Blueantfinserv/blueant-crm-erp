@@ -31,4 +31,19 @@ public class MemberMeetingPerformanceResponse {
     private long verifiedMeetings;
     private long rejectedMeetings;
     private long clarificationMeetings;
+
+    private long totalLeads;
+    private long pendingLeads;
+    private long overdueLeads;
+    private long completedMeetingsToday;
+    private long completedMeetingsThisWeek;
+    private long completedMeetingsThisMonth;
+    private long completedMeetingsLastMonth;
+    private long conversionsThisWeek;
+    private long conversionsThisMonth;
+    private long conversionsLastMonth;
+    private long notMetLast30Days;
+    private long onceMetLast30Days;
+    private long twiceOrMoreMetLast30Days;
+    private long prospectsWithFourPlusMeetings;
 }

@@ -2,10 +2,14 @@ package com.blueant_crm_erp.meeting.controller;
 
 import com.blueant_crm_erp.common.dto.response.ApiResponse;
 import com.blueant_crm_erp.common.dto.response.PageResponse;
+import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
+import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
+import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.service.MeetingDashboardService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,7 +38,14 @@ public class MeetingDashboardController {
     @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/summary")
     @ResponseStatus(HttpStatus.OK)
-    @Operation(summary = "Get aggregated Sales Management Prospect Meeting dashboard summary")
+    @Operation(
+            summary = "Get aggregated Sales Management Prospect Meeting dashboard summary",
+            description = "Returns legacy combined meeting metrics plus additive SalesScopeDashboardMetrics (teamMetrics & ownDashboardMetrics). "
+                    + "Completed meeting cards count ACTIVE non-deleted meetings with meeting_status=COMPLETED, meeting_conducted=CONDUCTED, "
+                    + "and meeting_mode in (PHYSICAL, ONLINE, PHONE) without requiring PC verification (preserving SM completedMeetings parity). "
+                    + "Clients Made counts are anchored on immutable first Lead->CONVERTED event timestamps (converted_at & converted_sales_person_id). "
+                    + "Note: legacy filters (meetingStatuses, verificationStatuses, meetingTypes, meetingConducted) apply only to legacy meeting counters, "
+                    + "while teamMetrics/ownDashboardMetrics use hierarchy scope, keyword, meetingModes, and optional fromDate/toDate for 4+ completed meetings.")
     public ApiResponse<MeetingDashboardSummaryResponse> getDashboardSummary(
             @Valid @RequestBody(required = false) MeetingDashboardRequest request) {
         return ApiResponse.success(meetingDashboardService.getDashboardSummary(request));
@@ -66,5 +77,28 @@ public class MeetingDashboardController {
             @Valid @RequestBody(required = false) MeetingDashboardRequest request,
             Pageable pageable) {
         return ApiResponse.success(meetingDashboardService.getDashboardMeetings(request, pageable));
+    }
+
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PostMapping("/prospects")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(summary = "Get paginated eligible Prospect drill-down records within authorized Sales Management hierarchy")
+    public ApiResponse<PageResponse<ProspectDashboardItemResponse>> getDashboardProspects(
+            @Valid @RequestBody(required = false) ProspectDashboardDrilldownRequest request,
+            Pageable pageable) {
+        return ApiResponse.success(meetingDashboardService.getDashboardProspects(request, pageable));
+    }
+
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PostMapping("/conversions")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(
+            summary = "Get paginated Clients Made (Lead -> CONVERTED) drill-down records within authorized Sales Management hierarchy",
+            description = "Queries non-deleted leads with an immutable conversion event (converted_at IS NOT NULL and converted_sales_person_id in authorized scope), "
+                    + "preserving historical conversion attribution even if the lead is later transferred or reassigned.")
+    public ApiResponse<PageResponse<ConversionDashboardItemResponse>> getDashboardConversions(
+            @Valid @RequestBody(required = false) ConversionDashboardDrilldownRequest request,
+            Pageable pageable) {
+        return ApiResponse.success(meetingDashboardService.getDashboardConversions(request, pageable));
     }
 }

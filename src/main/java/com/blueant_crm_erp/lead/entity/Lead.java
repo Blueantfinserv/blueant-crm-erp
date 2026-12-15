@@ -207,6 +207,11 @@ public class Lead extends BaseVersionEntity {
     // CONVERTED LEAD INFORMATION
     // ========================================================================
 
+    @Column(name = "converted_at")
+    private LocalDateTime convertedAt;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "converted_sales_person_id", foreignKey = @ForeignKey(name = "fk_lead_converted_sales_person"))
+    private User convertedSalesPerson;
 
 }

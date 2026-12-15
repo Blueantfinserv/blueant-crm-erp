@@ -45,6 +45,8 @@ public interface LeadMapper {
     /**
      * Create Request -> Entity
      */
+    @Mapping(target = "convertedAt", ignore = true)
+    @Mapping(target = "convertedSalesPerson", ignore = true)
     Lead toEntity(CreateLeadRequest request);
 
     // =========================================================================
@@ -141,6 +143,8 @@ public interface LeadMapper {
      * Null values will be ignored.
      */
     @BeanMapping(nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
+    @Mapping(target = "convertedAt", ignore = true)
+    @Mapping(target = "convertedSalesPerson", ignore = true)
     void updateEntity(UpdateLeadRequest request,
                       @MappingTarget Lead entity);
 

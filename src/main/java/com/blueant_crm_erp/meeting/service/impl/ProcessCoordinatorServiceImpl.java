@@ -34,6 +34,7 @@ public class ProcessCoordinatorServiceImpl implements ProcessCoordinatorService 
     private final com.blueant_crm_erp.lead.repository.LeadRepository leadRepository;
     private final com.blueant_crm_erp.meeting.service.FollowUpService followUpService;
     private final com.blueant_crm_erp.meeting.repository.MeetingUpdateRepository meetingUpdateRepository;
+    private final com.blueant_crm_erp.lead.service.LeadConversionHelper leadConversionHelper;
 
     @Override
     public MeetingResponse verifyMeeting(String meetingCode, MeetingVerificationRequest request, String currentUserEmail) {
@@ -261,11 +262,12 @@ public class ProcessCoordinatorServiceImpl implements ProcessCoordinatorService 
             case CONVERTED_CLIENT -> {
                 // CASE B — LEAD STATUS = CONVERTED_CLIENT
                 // Transition to CRM_HANDOVER / CRM entry queue. Eligible for CRM ONLY AFTER PC verification.
-                lead.setLeadStatus(com.blueant_crm_erp.lead.enums.LeadStatus.CONVERTED);
-                lead.setLeadStage(com.blueant_crm_erp.lead.enums.LeadStage.CRM_HANDOVER);
-                leadRepository.save(lead);
+                com.blueant_crm_erp.lead.entity.Lead lockedLead = leadRepository.findByIdWithLock(lead.getId()).orElse(lead);
+                leadConversionHelper.markConvertedIfFirstTransition(
+                        lockedLead, com.blueant_crm_erp.lead.enums.LeadStage.CRM_HANDOVER, null);
+                leadRepository.save(lockedLead);
                 log.info("[PostPcVerification] Lead {} transitioned to CONVERTED / CRM_HANDOVER after PC verification. Now eligible for CRM.",
-                        lead.getLeadCode());
+                        lockedLead.getLeadCode());
             }
             case ALREADY_CLIENT -> {
                 // CASE C — OTHER STATUS: Excluded from active work; records kept intact.

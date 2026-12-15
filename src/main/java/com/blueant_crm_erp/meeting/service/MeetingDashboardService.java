@@ -1,10 +1,14 @@
 package com.blueant_crm_erp.meeting.service;
 
 import com.blueant_crm_erp.common.dto.response.PageResponse;
+import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
+import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
+import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import org.springframework.data.domain.Pageable;
 
@@ -22,4 +26,12 @@ public interface MeetingDashboardService {
     List<TeamMeetingPerformanceResponse> getTeamPerformance(MeetingDashboardRequest request);
 
     PageResponse<MeetingSummaryResponse> getDashboardMeetings(MeetingDashboardRequest request, Pageable pageable);
+
+    PageResponse<ProspectDashboardItemResponse> getDashboardProspects(
+            ProspectDashboardDrilldownRequest request,
+            Pageable pageable);
+
+    PageResponse<ConversionDashboardItemResponse> getDashboardConversions(
+            ConversionDashboardDrilldownRequest request,
+            Pageable pageable);
 }

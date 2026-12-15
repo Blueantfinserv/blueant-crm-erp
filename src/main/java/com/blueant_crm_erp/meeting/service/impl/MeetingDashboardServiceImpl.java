@@ -283,6 +283,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                     .totalLeads(teamSales.totalLeads)
                     .pendingLeads(teamSales.pendingLeads)
                     .overdueLeads(teamSales.overdueLeads)
+                    .pendingTask(teamSales.pendingTask)
                     .completedMeetingsToday(teamSales.meetingsToday)
                     .completedMeetingsThisWeek(teamSales.meetingsThisWeek)
                     .completedMeetingsThisMonth(teamSales.meetingsThisMonth)
@@ -530,6 +531,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .totalLeads(acc.totalLeads)
                 .pendingLeads(acc.pendingLeads)
                 .overdueLeads(acc.overdueLeads)
+                .pendingTask(acc.pendingTask)
                 .meetings(MeetingPeriodMetrics.builder()
                         .today(acc.meetingsToday)
                         .thisWeek(acc.meetingsThisWeek)
@@ -607,6 +609,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .totalLeads(sales != null ? sales.totalLeads() : 0L)
                 .pendingLeads(sales != null ? sales.pendingLeads() : 0L)
                 .overdueLeads(sales != null ? sales.overdueLeads() : 0L)
+                .pendingTask(sales != null ? sales.pendingTask() : 0L)
                 .completedMeetingsToday(sales != null ? sales.meetingsToday() : 0L)
                 .completedMeetingsThisWeek(sales != null ? sales.meetingsThisWeek() : 0L)
                 .completedMeetingsThisMonth(sales != null ? sales.meetingsThisMonth() : 0L)
@@ -666,6 +669,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         private long totalLeads;
         private long pendingLeads;
         private long overdueLeads;
+        private long pendingTask;
         private long notMetLast30Days;
         private long onceMetLast30Days;
         private long twiceOrMoreMetLast30Days;
@@ -693,6 +697,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             totalLeads += s.totalLeads();
             pendingLeads += s.pendingLeads();
             overdueLeads += s.overdueLeads();
+            pendingTask += s.pendingTask();
             notMetLast30Days += s.notMetLast30Days();
             onceMetLast30Days += s.onceMetLast30Days();
             twiceOrMoreMetLast30Days += s.twiceOrMoreMetLast30Days();

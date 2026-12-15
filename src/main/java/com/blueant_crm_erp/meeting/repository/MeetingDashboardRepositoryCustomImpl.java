@@ -161,7 +161,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "COALESCE(SUM(t.c_0), 0), " +
                 "COALESCE(SUM(t.c_1), 0), " +
                 "COALESCE(SUM(t.c_2), 0), " +
-                "COALESCE(SUM(t.c_3), 0) " +
+                "COALESCE(SUM(t.c_3), 0), " +
+                "COALESCE(SUM(t.pending_task), 0) " +
                 "FROM (" +
                 prospectBranch + " UNION ALL " + meetingBranch + " UNION ALL " + conversionBranch +
                 ") t GROUP BY t.emp_id";
@@ -196,7 +197,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     toLong(row[19]),
                     toLong(row[20]),
                     toLong(row[21]),
-                    toLong(row[22])
+                    toLong(row[22]),
+                    toLong(row[23])
             ));
         }
         return result;
@@ -227,7 +229,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "0 AS m_today, 0 AS m_week, 0 AS m_this_month, 0 AS m_last_month, " +
                 "0 AS m_0, 0 AS m_1, 0 AS m_2, 0 AS m_3, " +
                 "0 AS c_week, 0 AS c_this_month, 0 AS c_last_month, " +
-                "0 AS c_0, 0 AS c_1, 0 AS c_2, 0 AS c_3 " +
+                "0 AS c_0, 0 AS c_1, 0 AS c_2, 0 AS c_3, " +
+                "COALESCE(SUM(" + pendingTaskExpr(pendingCondition) + "), 0) AS pending_task " +
                 baseFromWhere +
                 " GROUP BY l.assigned_sales_person_id";
     }
@@ -282,7 +285,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         sql.append("COALESCE(SUM(CASE WHEN m.meeting_date BETWEEN :m2Start AND :m2End THEN 1 ELSE 0 END), 0) AS m_2, ");
         sql.append("COALESCE(SUM(CASE WHEN m.meeting_date BETWEEN :m3Start AND :m3End THEN 1 ELSE 0 END), 0) AS m_3, ");
         sql.append("0 AS c_week, 0 AS c_this_month, 0 AS c_last_month, ");
-        sql.append("0 AS c_0, 0 AS c_1, 0 AS c_2, 0 AS c_3 ");
+        sql.append("0 AS c_0, 0 AS c_1, 0 AS c_2, 0 AS c_3, ");
+        sql.append("0 AS pending_task ");
         sql.append("FROM meetings m ");
         sql.append("LEFT JOIN leads l ON l.id = m.lead_id ");
         sql.append("LEFT JOIN users sp ON sp.id = m.assigned_employee_id ");
@@ -354,7 +358,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "COALESCE(SUM(CASE WHEN l.converted_at >= :c0StartDt AND l.converted_at < :c0EndExclDt THEN 1 ELSE 0 END), 0) AS c_0, " +
                 "COALESCE(SUM(CASE WHEN l.converted_at >= :c1StartDt AND l.converted_at < :c1EndExclDt THEN 1 ELSE 0 END), 0) AS c_1, " +
                 "COALESCE(SUM(CASE WHEN l.converted_at >= :c2StartDt AND l.converted_at < :c2EndExclDt THEN 1 ELSE 0 END), 0) AS c_2, " +
-                "COALESCE(SUM(CASE WHEN l.converted_at >= :c3StartDt AND l.converted_at < :c3EndExclDt THEN 1 ELSE 0 END), 0) AS c_3 " +
+                "COALESCE(SUM(CASE WHEN l.converted_at >= :c3StartDt AND l.converted_at < :c3EndExclDt THEN 1 ELSE 0 END), 0) AS c_3, " +
+                "0 AS pending_task " +
                 baseFromWhere +
                 " GROUP BY l.converted_sales_person_id";
     }
@@ -386,7 +391,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_30d_count, 0) = 0 THEN 1 ELSE 0 END), 0) AS not_met_30d, " +
                 "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_30d_count, 0) = 1 THEN 1 ELSE 0 END), 0) AS once_met_30d, " +
                 "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_30d_count, 0) >= 2 THEN 1 ELSE 0 END), 0) AS twice_more_30d, " +
-                "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_four_plus_count, 0) >= 4 THEN 1 ELSE 0 END), 0) AS four_plus " +
+                "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_four_plus_count, 0) >= 4 THEN 1 ELSE 0 END), 0) AS four_plus, " +
+                "COALESCE(SUM(" + pendingTaskExpr(pendingCondition) + "), 0) AS pending_task " +
                 baseFromWhere +
                 " GROUP BY l.assigned_sales_person_id";
 
@@ -405,7 +411,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     toLong(row[4]),
                     toLong(row[5]),
                     toLong(row[6]),
-                    toLong(row[7])
+                    toLong(row[7]),
+                    toLong(row[8])
             ));
         }
         return result;
@@ -783,6 +790,10 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         sb.append("LEFT JOIN ( ");
         sb.append("  SELECT m.lead_id AS lead_id, ");
         sb.append("    MAX(CASE WHEN m.meeting_status IN ('SCHEDULED', 'RESCHEDULED') THEN 1 ELSE 0 END) AS has_active_task, ");
+        sb.append("    SUM(CASE WHEN m.meeting_type = 'FOLLOW_UP' ");
+        sb.append("              AND m.meeting_status IN ('SCHEDULED', 'RESCHEDULED') ");
+        sb.append("              AND m.meeting_mode IN (:eligibleModes) ");
+        sb.append("             THEN 1 ELSE 0 END) AS active_followup_count, ");
         sb.append("    MAX(CASE WHEN m.meeting_status IN ('COMPLETED', 'NOT_CONDUCTED') ");
         sb.append("              AND mv.id IS NOT NULL AND mv.is_deleted = 0 ");
         sb.append("              AND mv.verification_status = 'VERIFIED' AND mv.verified_at IS NOT NULL ");
@@ -941,6 +952,19 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         return (eligibleModeNames == null || eligibleModeNames.isEmpty())
                 ? SalesDashboardCriteria.ELIGIBLE_MEETING_MODE_NAMES
                 : eligibleModeNames;
+    }
+
+    /**
+     * Non-overlapping Pending Task count per eligible non-overdue prospect:
+     * leads without an active scheduled/rescheduled FOLLOW_UP contribute 1,
+     * while leads with active scheduled/rescheduled FOLLOW_UP tasks contribute
+     * only their active FOLLOW_UP task count (zero extra lead count).
+     */
+    private String pendingTaskExpr(String pendingCondition) {
+        return "CASE WHEN " + pendingCondition + " THEN " +
+                "CASE WHEN COALESCE(mt.active_followup_count, 0) = 0 " +
+                "THEN 1 ELSE COALESCE(mt.active_followup_count, 0) END " +
+                "ELSE 0 END";
     }
 
     private String escapeLikeBangLower(String raw) {

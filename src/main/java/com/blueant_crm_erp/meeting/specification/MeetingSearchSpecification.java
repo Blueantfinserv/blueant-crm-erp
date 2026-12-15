@@ -7,6 +7,7 @@ import com.blueant_crm_erp.meeting.dto.request.MeetingSearchRequest;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.entity.MeetingVerification;
 import com.blueant_crm_erp.meeting.enums.MeetingConductStatus;
+import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingType;
 import com.blueant_crm_erp.meeting.enums.SalesRole;
@@ -407,7 +408,12 @@ public final class MeetingSearchSpecification {
                 req.getVerificationStatus(), req.getVerificationStatuses());
         Set<MeetingType> meetingTypes = MeetingSearchCriteriaHelper.mergeEnums(
                 null, req.getMeetingTypes());
+        Set<MeetingMode> meetingModes = SalesDashboardCriteria.resolveEligibleModes(req.getMeetingModes());
+        boolean hasMeetingModeFilter = req.getMeetingModes() != null && !req.getMeetingModes().isEmpty();
+        Set<MeetingConductStatus> conductedSet = MeetingSearchCriteriaHelper.mergeEnums(
+                null, req.getMeetingConducted());
 
+        predicates.add(cb.isFalse(root.get("deleted")));
         predicates.add(cb.equal(root.get("status"), Status.ACTIVE));
         predicates.add(root.get("assignedEmployee").get("id").in(scopedEmployeeIds));
 
@@ -429,14 +435,26 @@ public final class MeetingSearchSpecification {
             predicates.add(root.get("meetingType").in(meetingTypes));
         }
 
+        if (hasMeetingModeFilter) {
+            if (meetingModes.isEmpty()) {
+                predicates.add(cb.disjunction());
+            } else {
+                predicates.add(root.get("meetingMode").in(meetingModes));
+            }
+        }
+
+        if (!conductedSet.isEmpty()) {
+            predicates.add(root.get("meetingConducted").in(conductedSet));
+        }
+
         String kwPattern = MeetingSearchCriteriaHelper.escapeLikeLowerPattern(req.getKeyword());
         if (kwPattern != null) {
             Join<Meeting, Lead> leadJoin = MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "lead");
             Join<Meeting, User> empJoin = MeetingSearchCriteriaHelper.getOrCreateLeftJoin(root, "assignedEmployee");
-            Expression<String> fullExpr = cb.concat(
-                    cb.concat(cb.lower(empJoin.get("firstName")), " "),
-                    cb.lower(empJoin.get("lastName"))
-            );
+            Expression<String> fullExpr = cb.trim(cb.concat(
+                    cb.concat(cb.coalesce(cb.lower(empJoin.get("firstName")), ""), " "),
+                    cb.coalesce(cb.lower(empJoin.get("lastName")), "")
+            ));
             predicates.add(cb.or(
                     cb.like(cb.lower(root.get("meetingCode")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),
                     cb.like(cb.lower(leadJoin.get("clientName")), kwPattern, MeetingSearchCriteriaHelper.LIKE_ESCAPE_CHAR),

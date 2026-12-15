@@ -3,6 +3,8 @@ package com.blueant_crm_erp.util.date;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.TemporalAdjusters;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -249,6 +251,66 @@ public final class DateTimeUtil {
                 .atZone(DEFAULT_ZONE)
                 .withZoneSameInstant(ZoneOffset.UTC)
                 .toLocalDateTime();
+    }
+
+    /**
+     * Current LocalDate in Asia/Kolkata using the supplied Clock (falls back to DEFAULT_ZONE).
+     */
+    public static LocalDate today(Clock clock) {
+        return clock != null ? LocalDate.now(clock.withZone(DEFAULT_ZONE)) : today();
+    }
+
+    /**
+     * Current LocalDateTime in Asia/Kolkata using the supplied Clock (falls back to DEFAULT_ZONE).
+     */
+    public static LocalDateTime now(Clock clock) {
+        return clock != null ? LocalDateTime.now(clock.withZone(DEFAULT_ZONE)) : now();
+    }
+
+    /**
+     * Overdue cutoff date: strictly earlier than today minus 15 calendar days.
+     */
+    public static LocalDate overdueCutoff15Days(LocalDate today) {
+        Objects.requireNonNull(today, "today cannot be null.");
+        return today.minusDays(15);
+    }
+
+    /**
+     * Start of calendar week (Monday) containing the given date.
+     */
+    public static LocalDate startOfWeekMonday(LocalDate date) {
+        Objects.requireNonNull(date, "date cannot be null.");
+        return date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+    }
+
+    /**
+     * End of calendar week (Sunday) containing the given date.
+     */
+    public static LocalDate endOfWeekSunday(LocalDate date) {
+        Objects.requireNonNull(date, "date cannot be null.");
+        return date.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY));
+    }
+
+    /**
+     * Start date (inclusive) for the rolling 30-day window (today + preceding 29 calendar days).
+     */
+    public static LocalDate startOfLast30Days(LocalDate today) {
+        Objects.requireNonNull(today, "today cannot be null.");
+        return today.minusDays(29);
+    }
+
+    /**
+     * Returns exactly 4 chronological calendar months: [currentMonth - 3 .. currentMonth].
+     */
+    public static List<YearMonth> last4CalendarMonths(LocalDate today) {
+        Objects.requireNonNull(today, "today cannot be null.");
+        YearMonth current = YearMonth.from(today);
+        return List.of(
+                current.minusMonths(3),
+                current.minusMonths(2),
+                current.minusMonths(1),
+                current
+        );
     }
 
 }

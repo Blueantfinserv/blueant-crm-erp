@@ -4,11 +4,14 @@ import com.blueant_crm_erp.lead.entity.Lead;
 import com.blueant_crm_erp.lead.enums.DuplicateLeadStatus;
 import com.blueant_crm_erp.lead.enums.LeadStage;
 import com.blueant_crm_erp.lead.enums.LeadStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
@@ -21,6 +24,10 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
     Optional<Lead> findByLeadCode(String leadCode);
 
     Optional<Lead> findByUniqueLeadId(String uniqueLeadId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT l FROM Lead l WHERE l.id = :id")
+    Optional<Lead> findByIdWithLock(@Param("id") Long id);
 
     Optional<Lead> findByMobileNumber(String mobileNumber);
 

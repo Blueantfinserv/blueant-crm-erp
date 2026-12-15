@@ -1,5 +1,7 @@
 package com.blueant_crm_erp.meeting.dto.request;
 
+import com.blueant_crm_erp.meeting.enums.MeetingConductStatus;
+import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingType;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
@@ -38,6 +40,18 @@ public class MeetingDashboardRequest {
 
     @Size(max = 50, message = "Meeting types filter cannot exceed 50 items.")
     private List<MeetingType> meetingTypes;
+
+    @Size(max = 10, message = "Meeting modes filter cannot exceed 10 items.")
+    private List<MeetingMode> meetingModes;
+
+    @Size(max = 10, message = "Meeting conducted filter cannot exceed 10 items.")
+    private List<MeetingConductStatus> meetingConducted;
+
+    /**
+     * When true, restricts meeting drill-downs/filters to eligible SM team members only
+     * (excluding caller SM_TL / SM_HEAD own meetings). Null/false preserves combined scope.
+     */
+    private Boolean smOnly;
 
     private Long smEmployeeId;
 

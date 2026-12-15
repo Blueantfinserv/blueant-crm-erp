@@ -3,10 +3,20 @@ package com.blueant_crm_erp.meeting.service.impl;
 import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
 import com.blueant_crm_erp.common.dto.response.PageResponse;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingAggregateProjection;
+import com.blueant_crm_erp.meeting.dto.projection.EmployeeSalesScopeAggregateProjection;
+import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
+import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
+import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse.ClientConversionMetrics;
+import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse.ContactStatus30DaysMetrics;
+import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse.MeetingPeriodMetrics;
+import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse.MonthlyTrendPoint;
+import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse.SalesScopeDashboardMetrics;
 import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
+import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.mapper.MeetingMapper;
@@ -15,7 +25,9 @@ import com.blueant_crm_erp.meeting.service.MeetingDashboardService;
 import com.blueant_crm_erp.meeting.service.SalesHierarchyScopeResolver;
 import com.blueant_crm_erp.meeting.service.SalesHierarchyScopeResolver.ResolvedHierarchyScope;
 import com.blueant_crm_erp.meeting.specification.MeetingSearchSpecification;
+import com.blueant_crm_erp.meeting.specification.SalesDashboardCriteria;
 import com.blueant_crm_erp.user.dto.projection.HierarchyMemberProjection;
+import com.blueant_crm_erp.util.date.DateTimeUtil;
 import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,9 +40,15 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -46,10 +64,23 @@ import java.util.stream.Collectors;
 public class MeetingDashboardServiceImpl implements MeetingDashboardService {
 
     private static final long SLOW_QUERY_THRESHOLD_MS = 500L;
+    private static final DateTimeFormatter TREND_LABEL_FORMATTER =
+            DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH);
+
+    private static final Set<String> ALLOWED_PROSPECT_SORT_KEYS = Set.of(
+            "id", "leadId", "leadCode", "clientName", "leadStatus", "leadStage",
+            "priority", "assignedAt", "assignmentDate", "lastUpdatedDate",
+            "completedMeetingsLast30Days", "completedMeetingsCount", "createdAt", "assignedEmployeeName"
+    );
+
+    private static final Set<String> ALLOWED_CONVERSION_SORT_KEYS = Set.of(
+            "id", "leadId", "leadCode", "clientName", "convertedAt", "convertedEmployeeName"
+    );
 
     private final SalesHierarchyScopeResolver scopeResolver;
     private final MeetingRepository meetingRepository;
     private final MeetingMapper meetingMapper;
+    private final Clock applicationClock;
 
     @Override
     @Transactional(readOnly = true)
@@ -61,8 +92,18 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         Set<Long> aggregateTargetIds = new LinkedHashSet<>(scope.effectiveEmployeeIds());
         aggregateTargetIds.add(scope.caller().id());
 
+        Set<Long> salesScopeTargetIds = new LinkedHashSet<>(scope.effectiveSmIds());
+        salesScopeTargetIds.add(scope.caller().id());
+
+        LocalDate today = DateTimeUtil.today(applicationClock);
+        List<YearMonth> trendMonths = DateTimeUtil.last4CalendarMonths(today);
+        List<String> eligibleModes = SalesDashboardCriteria.resolveEligibleModeNames(effectiveRequest.getMeetingModes());
+
         Map<Long, EmployeeMeetingAggregateProjection> metricsByEmp = fetchMetricsByEmployee(
                 aggregateTargetIds, effectiveRequest);
+        Map<Long, EmployeeSalesScopeAggregateProjection> salesMetricsByEmp = fetchSalesMetricsByEmployee(
+                salesScopeTargetIds, today, effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
+                eligibleModes, effectiveRequest.getKeyword());
 
         MetricAccumulator combined = new MetricAccumulator();
         for (Long empId : scope.effectiveEmployeeIds()) {
@@ -71,6 +112,18 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
 
         MetricAccumulator own = new MetricAccumulator();
         own.add(metricsByEmp.get(scope.caller().id()));
+
+        SalesScopeDashboardMetrics teamMetrics = buildSalesScopeDashboardMetrics(
+                scope.effectiveSms().size(),
+                scope.effectiveSmIds(),
+                salesMetricsByEmp,
+                trendMonths);
+
+        SalesScopeDashboardMetrics ownDashboardMetrics = buildSalesScopeDashboardMetrics(
+                1,
+                List.of(scope.caller().id()),
+                salesMetricsByEmp,
+                trendMonths);
 
         long durationMs = System.currentTimeMillis() - startMs;
         logDashboardTiming("summary", scope, durationMs);
@@ -106,6 +159,8 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                         .rejectedMeetings(own.rejectedMeetings)
                         .clarificationMeetings(own.clarificationMeetings)
                         .build())
+                .teamMetrics(teamMetrics)
+                .ownDashboardMetrics(ownDashboardMetrics)
                 .build();
     }
 
@@ -126,11 +181,20 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .map(HierarchyMemberProjection::id)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
+        LocalDate today = DateTimeUtil.today(applicationClock);
+        List<String> eligibleModes = SalesDashboardCriteria.resolveEligibleModeNames(effectiveRequest.getMeetingModes());
+
         Map<Long, EmployeeMeetingAggregateProjection> metricsByEmp = fetchMetricsByEmployee(
                 memberIds, effectiveRequest);
+        Map<Long, EmployeeSalesScopeAggregateProjection> salesMetricsByEmp = fetchSalesMetricsByEmployee(
+                memberIds, today, effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
+                eligibleModes, effectiveRequest.getKeyword());
 
         List<MemberMeetingPerformanceResponse> result = targetMembers.stream()
-                .map(member -> toMemberResponse(member, metricsByEmp.get(member.id())))
+                .map(member -> toMemberResponse(
+                        member,
+                        metricsByEmp.get(member.id()),
+                        salesMetricsByEmp.get(member.id())))
                 .toList();
 
         logDashboardTiming("member-performance", scope, System.currentTimeMillis() - startMs);
@@ -155,35 +219,49 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         }
 
         Set<Long> teamAndMemberIds = new LinkedHashSet<>();
+        Set<Long> directSmUnionIds = new LinkedHashSet<>();
         for (HierarchyMemberProjection smTl : targetTeams) {
             teamAndMemberIds.add(smTl.id());
             for (HierarchyMemberProjection sm : scope.smsBySmTlId().getOrDefault(smTl.id(), List.of())) {
-                if (scope.effectiveEmployeeIds().contains(sm.id())) {
+                if (scope.effectiveSmIds().contains(sm.id())) {
+                    teamAndMemberIds.add(sm.id());
+                    directSmUnionIds.add(sm.id());
+                } else if (scope.effectiveEmployeeIds().contains(sm.id())) {
                     teamAndMemberIds.add(sm.id());
                 }
             }
         }
 
+        LocalDate today = DateTimeUtil.today(applicationClock);
+        List<String> eligibleModes = SalesDashboardCriteria.resolveEligibleModeNames(effectiveRequest.getMeetingModes());
+
         Map<Long, EmployeeMeetingAggregateProjection> metricsByEmp = fetchMetricsByEmployee(
                 teamAndMemberIds, effectiveRequest);
+        Map<Long, EmployeeSalesScopeAggregateProjection> salesMetricsByEmp = fetchSalesMetricsByEmployee(
+                directSmUnionIds, today, effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
+                eligibleModes, effectiveRequest.getKeyword());
 
         List<TeamMeetingPerformanceResponse> result = new ArrayList<>();
         for (HierarchyMemberProjection smTl : targetTeams) {
             List<HierarchyMemberProjection> directSms = scope.smsBySmTlId()
                     .getOrDefault(smTl.id(), List.of())
                     .stream()
-                    .filter(sm -> scope.effectiveEmployeeIds().contains(sm.id()))
+                    .filter(sm -> scope.effectiveSmIds().contains(sm.id()))
                     .toList();
 
             MetricAccumulator teamTotals = new MetricAccumulator();
             if (scope.effectiveEmployeeIds().contains(smTl.id())) {
                 teamTotals.add(metricsByEmp.get(smTl.id()));
             }
+            SalesScopeAccumulator teamSales = new SalesScopeAccumulator();
+
             List<MemberMeetingPerformanceResponse> memberResponses = new ArrayList<>(directSms.size());
             for (HierarchyMemberProjection sm : directSms) {
                 EmployeeMeetingAggregateProjection m = metricsByEmp.get(sm.id());
+                EmployeeSalesScopeAggregateProjection s = salesMetricsByEmp.get(sm.id());
                 teamTotals.add(m);
-                memberResponses.add(toMemberResponse(sm, m));
+                teamSales.add(s);
+                memberResponses.add(toMemberResponse(sm, m, s));
             }
 
             result.add(TeamMeetingPerformanceResponse.builder()
@@ -202,6 +280,20 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                     .verifiedMeetings(teamTotals.verifiedMeetings)
                     .rejectedMeetings(teamTotals.rejectedMeetings)
                     .clarificationMeetings(teamTotals.clarificationMeetings)
+                    .totalLeads(teamSales.totalLeads)
+                    .pendingLeads(teamSales.pendingLeads)
+                    .overdueLeads(teamSales.overdueLeads)
+                    .completedMeetingsToday(teamSales.meetingsToday)
+                    .completedMeetingsThisWeek(teamSales.meetingsThisWeek)
+                    .completedMeetingsThisMonth(teamSales.meetingsThisMonth)
+                    .completedMeetingsLastMonth(teamSales.meetingsLastMonth)
+                    .conversionsThisWeek(teamSales.conversionsThisWeek)
+                    .conversionsThisMonth(teamSales.conversionsThisMonth)
+                    .conversionsLastMonth(teamSales.conversionsLastMonth)
+                    .notMetLast30Days(teamSales.notMetLast30Days)
+                    .onceMetLast30Days(teamSales.onceMetLast30Days)
+                    .twiceOrMoreMetLast30Days(teamSales.twiceOrMoreMetLast30Days)
+                    .prospectsWithFourPlusMeetings(teamSales.prospectsWithFourPlusMeetings)
                     .members(memberResponses)
                     .build());
         }
@@ -226,26 +318,17 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         );
 
         ResolvedHierarchyScope scope = scopeResolver.resolveScope(effectiveRequest);
-        if (scope.effectiveEmployeeIds().isEmpty()) {
+        Set<Long> targetEmployeeIds = Boolean.TRUE.equals(effectiveRequest.getSmOnly())
+                ? scope.effectiveSmIds()
+                : scope.effectiveEmployeeIds();
+        if (targetEmployeeIds.isEmpty()) {
             logDashboardTiming("meetings", scope, System.currentTimeMillis() - startMs);
-            return PageResponse.<MeetingSummaryResponse>builder()
-                    .content(List.of())
-                    .pageNumber(validatedPageable.getPageNumber())
-                    .pageSize(validatedPageable.getPageSize())
-                    .totalElements(0)
-                    .totalPages(0)
-                    .first(true)
-                    .last(true)
-                    .hasNext(false)
-                    .hasPrevious(validatedPageable.getPageNumber() > 0)
-                    .empty(true)
-                    .sort(effectiveSort.toString())
-                    .build();
+            return emptyPageResponse(validatedPageable, effectiveSort);
         }
 
         Specification<Meeting> spec = MeetingSearchSpecification.buildDashboardSearch(
                 effectiveRequest,
-                scope.effectiveEmployeeIds(),
+                targetEmployeeIds,
                 effectiveSort
         );
 
@@ -272,6 +355,122 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .build();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ProspectDashboardItemResponse> getDashboardProspects(
+            ProspectDashboardDrilldownRequest request,
+            Pageable pageable) {
+        long startMs = System.currentTimeMillis();
+        Pageable validatedPageable = MeetingSearchCriteriaHelper.validatePageBounds(pageable);
+        ProspectDashboardDrilldownRequest effectiveRequest =
+                request != null ? request : new ProspectDashboardDrilldownRequest();
+        MeetingSearchCriteriaHelper.validateDateRange(
+                effectiveRequest.getFromDate(),
+                effectiveRequest.getToDate(),
+                "fourPlusMeetingsDate"
+        );
+        Sort effectiveSort = MeetingSearchCriteriaHelper.validateAndBuildSort(
+                validatedPageable.getSort(),
+                ALLOWED_PROSPECT_SORT_KEYS,
+                Sort.by(Sort.Order.asc("lastUpdatedDate"), Sort.Order.desc("id"))
+        );
+
+        ResolvedHierarchyScope scope = scopeResolver.resolveScope(
+                effectiveRequest.getSmEmployeeId(),
+                effectiveRequest.getSmEmployeeIds(),
+                effectiveRequest.getSmTlEmployeeId(),
+                effectiveRequest.getSmTlEmployeeIds()
+        );
+        Set<Long> targetIds = Boolean.FALSE.equals(effectiveRequest.getSmOnly())
+                ? scope.effectiveEmployeeIds()
+                : scope.effectiveSmIds();
+
+        if (targetIds.isEmpty()) {
+            logDashboardTiming("prospects", scope, System.currentTimeMillis() - startMs);
+            return emptyPageResponse(validatedPageable, effectiveSort);
+        }
+
+        LocalDate today = DateTimeUtil.today(applicationClock);
+        Pageable queryPageable = PageRequest.of(
+                validatedPageable.getPageNumber(),
+                validatedPageable.getPageSize(),
+                effectiveSort
+        );
+        Page<ProspectDashboardItemResponse> page = meetingRepository.findDashboardProspects(
+                targetIds,
+                effectiveRequest,
+                today,
+                queryPageable
+        );
+        logDashboardTiming("prospects", scope, System.currentTimeMillis() - startMs);
+        return PageResponse.of(page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<ConversionDashboardItemResponse> getDashboardConversions(
+            ConversionDashboardDrilldownRequest request,
+            Pageable pageable) {
+        long startMs = System.currentTimeMillis();
+        Pageable validatedPageable = MeetingSearchCriteriaHelper.validatePageBounds(pageable);
+        ConversionDashboardDrilldownRequest effectiveRequest =
+                request != null ? request : new ConversionDashboardDrilldownRequest();
+        MeetingSearchCriteriaHelper.validateDateRange(
+                effectiveRequest.getFromDate(),
+                effectiveRequest.getToDate(),
+                "convertedDate"
+        );
+        Sort effectiveSort = MeetingSearchCriteriaHelper.validateAndBuildSort(
+                validatedPageable.getSort(),
+                ALLOWED_CONVERSION_SORT_KEYS,
+                Sort.by(Sort.Order.desc("convertedAt"), Sort.Order.desc("id"))
+        );
+
+        ResolvedHierarchyScope scope = scopeResolver.resolveScope(
+                effectiveRequest.getSmEmployeeId(),
+                effectiveRequest.getSmEmployeeIds(),
+                effectiveRequest.getSmTlEmployeeId(),
+                effectiveRequest.getSmTlEmployeeIds()
+        );
+        Set<Long> targetIds = Boolean.FALSE.equals(effectiveRequest.getSmOnly())
+                ? scope.effectiveEmployeeIds()
+                : scope.effectiveSmIds();
+
+        if (targetIds.isEmpty()) {
+            logDashboardTiming("conversions", scope, System.currentTimeMillis() - startMs);
+            return emptyPageResponse(validatedPageable, effectiveSort);
+        }
+
+        Pageable queryPageable = PageRequest.of(
+                validatedPageable.getPageNumber(),
+                validatedPageable.getPageSize(),
+                effectiveSort
+        );
+        Page<ConversionDashboardItemResponse> page = meetingRepository.findDashboardConversions(
+                targetIds,
+                effectiveRequest,
+                queryPageable
+        );
+        logDashboardTiming("conversions", scope, System.currentTimeMillis() - startMs);
+        return PageResponse.of(page);
+    }
+
+    private <T> PageResponse<T> emptyPageResponse(Pageable validatedPageable, Sort effectiveSort) {
+        return PageResponse.<T>builder()
+                .content(List.of())
+                .pageNumber(validatedPageable.getPageNumber())
+                .pageSize(validatedPageable.getPageSize())
+                .totalElements(0)
+                .totalPages(0)
+                .first(true)
+                .last(true)
+                .hasNext(false)
+                .hasPrevious(validatedPageable.getPageNumber() > 0)
+                .empty(true)
+                .sort(effectiveSort.toString())
+                .build();
+    }
+
     private MeetingDashboardRequest validateRequest(MeetingDashboardRequest request) {
         MeetingDashboardRequest effectiveRequest = request != null ? request : new MeetingDashboardRequest();
         MeetingSearchCriteriaHelper.validateDateRange(
@@ -293,9 +492,89 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .collect(Collectors.toMap(EmployeeMeetingAggregateProjection::employeeId, Function.identity()));
     }
 
+    private Map<Long, EmployeeSalesScopeAggregateProjection> fetchSalesMetricsByEmployee(
+            Set<Long> employeeIds,
+            LocalDate today,
+            LocalDate fourPlusFromDate,
+            LocalDate fourPlusToDate,
+            List<String> eligibleModes,
+            String keyword) {
+        if (employeeIds == null || employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        return meetingRepository.aggregateSalesScopeMetricsByEmployee(
+                        employeeIds, today, fourPlusFromDate, fourPlusToDate, eligibleModes, keyword)
+                .stream()
+                .collect(Collectors.toMap(EmployeeSalesScopeAggregateProjection::employeeId, Function.identity()));
+    }
+
+    private SalesScopeDashboardMetrics buildSalesScopeDashboardMetrics(
+            int totalMembers,
+            Collection<Long> employeeIds,
+            Map<Long, EmployeeSalesScopeAggregateProjection> salesMetricsByEmp,
+            List<YearMonth> trendMonths) {
+        SalesScopeAccumulator acc = new SalesScopeAccumulator();
+        if (employeeIds != null) {
+            for (Long empId : employeeIds) {
+                acc.add(salesMetricsByEmp.get(empId));
+            }
+        }
+
+        List<MonthlyTrendPoint> meetingTrend = buildTrendPoints(
+                trendMonths, acc.meetingsMonth0, acc.meetingsMonth1, acc.meetingsMonth2, acc.meetingsMonth3);
+        List<MonthlyTrendPoint> conversionTrend = buildTrendPoints(
+                trendMonths, acc.conversionsMonth0, acc.conversionsMonth1, acc.conversionsMonth2, acc.conversionsMonth3);
+
+        return SalesScopeDashboardMetrics.builder()
+                .totalMembers(totalMembers)
+                .totalLeads(acc.totalLeads)
+                .pendingLeads(acc.pendingLeads)
+                .overdueLeads(acc.overdueLeads)
+                .meetings(MeetingPeriodMetrics.builder()
+                        .today(acc.meetingsToday)
+                        .thisWeek(acc.meetingsThisWeek)
+                        .thisMonth(acc.meetingsThisMonth)
+                        .lastMonth(acc.meetingsLastMonth)
+                        .monthlyTrend(meetingTrend)
+                        .build())
+                .conversions(ClientConversionMetrics.builder()
+                        .thisWeek(acc.conversionsThisWeek)
+                        .thisMonth(acc.conversionsThisMonth)
+                        .lastMonth(acc.conversionsLastMonth)
+                        .monthlyTrend(conversionTrend)
+                        .build())
+                .last30DaysContactStatus(ContactStatus30DaysMetrics.builder()
+                        .notMet(acc.notMetLast30Days)
+                        .onceMet(acc.onceMetLast30Days)
+                        .twiceOrMoreMet(acc.twiceOrMoreMetLast30Days)
+                        .build())
+                .prospectsWithFourPlusMeetings(acc.prospectsWithFourPlusMeetings)
+                .build();
+    }
+
+    private List<MonthlyTrendPoint> buildTrendPoints(
+            List<YearMonth> trendMonths,
+            long month0,
+            long month1,
+            long month2,
+            long month3) {
+        long[] counts = {month0, month1, month2, month3};
+        List<MonthlyTrendPoint> points = new ArrayList<>(4);
+        for (int i = 0; i < trendMonths.size(); i++) {
+            YearMonth ym = trendMonths.get(i);
+            points.add(MonthlyTrendPoint.builder()
+                    .month(ym.toString())
+                    .label(ym.format(TREND_LABEL_FORMATTER))
+                    .count(counts[i])
+                    .build());
+        }
+        return points;
+    }
+
     private MemberMeetingPerformanceResponse toMemberResponse(
             HierarchyMemberProjection member,
-            EmployeeMeetingAggregateProjection agg) {
+            EmployeeMeetingAggregateProjection agg,
+            EmployeeSalesScopeAggregateProjection sales) {
         long total = agg != null ? agg.totalMeetings() : 0L;
         long scheduled = agg != null ? agg.scheduledMeetings() : 0L;
         long completed = agg != null ? agg.completedMeetings() : 0L;
@@ -325,6 +604,20 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .verifiedMeetings(verified)
                 .rejectedMeetings(rejected)
                 .clarificationMeetings(clarification)
+                .totalLeads(sales != null ? sales.totalLeads() : 0L)
+                .pendingLeads(sales != null ? sales.pendingLeads() : 0L)
+                .overdueLeads(sales != null ? sales.overdueLeads() : 0L)
+                .completedMeetingsToday(sales != null ? sales.meetingsToday() : 0L)
+                .completedMeetingsThisWeek(sales != null ? sales.meetingsThisWeek() : 0L)
+                .completedMeetingsThisMonth(sales != null ? sales.meetingsThisMonth() : 0L)
+                .completedMeetingsLastMonth(sales != null ? sales.meetingsLastMonth() : 0L)
+                .conversionsThisWeek(sales != null ? sales.conversionsThisWeek() : 0L)
+                .conversionsThisMonth(sales != null ? sales.conversionsThisMonth() : 0L)
+                .conversionsLastMonth(sales != null ? sales.conversionsLastMonth() : 0L)
+                .notMetLast30Days(sales != null ? sales.notMetLast30Days() : 0L)
+                .onceMetLast30Days(sales != null ? sales.onceMetLast30Days() : 0L)
+                .twiceOrMoreMetLast30Days(sales != null ? sales.twiceOrMoreMetLast30Days() : 0L)
+                .prospectsWithFourPlusMeetings(sales != null ? sales.prospectsWithFourPlusMeetings() : 0L)
                 .build();
     }
 
@@ -366,6 +659,59 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             verifiedMeetings += agg.verifiedMeetings();
             rejectedMeetings += agg.rejectedMeetings();
             clarificationMeetings += agg.clarificationMeetings();
+        }
+    }
+
+    private static final class SalesScopeAccumulator {
+        private long totalLeads;
+        private long pendingLeads;
+        private long overdueLeads;
+        private long notMetLast30Days;
+        private long onceMetLast30Days;
+        private long twiceOrMoreMetLast30Days;
+        private long prospectsWithFourPlusMeetings;
+        private long meetingsToday;
+        private long meetingsThisWeek;
+        private long meetingsThisMonth;
+        private long meetingsLastMonth;
+        private long meetingsMonth0;
+        private long meetingsMonth1;
+        private long meetingsMonth2;
+        private long meetingsMonth3;
+        private long conversionsThisWeek;
+        private long conversionsThisMonth;
+        private long conversionsLastMonth;
+        private long conversionsMonth0;
+        private long conversionsMonth1;
+        private long conversionsMonth2;
+        private long conversionsMonth3;
+
+        private void add(EmployeeSalesScopeAggregateProjection s) {
+            if (s == null) {
+                return;
+            }
+            totalLeads += s.totalLeads();
+            pendingLeads += s.pendingLeads();
+            overdueLeads += s.overdueLeads();
+            notMetLast30Days += s.notMetLast30Days();
+            onceMetLast30Days += s.onceMetLast30Days();
+            twiceOrMoreMetLast30Days += s.twiceOrMoreMetLast30Days();
+            prospectsWithFourPlusMeetings += s.prospectsWithFourPlusMeetings();
+            meetingsToday += s.meetingsToday();
+            meetingsThisWeek += s.meetingsThisWeek();
+            meetingsThisMonth += s.meetingsThisMonth();
+            meetingsLastMonth += s.meetingsLastMonth();
+            meetingsMonth0 += s.meetingsMonth0();
+            meetingsMonth1 += s.meetingsMonth1();
+            meetingsMonth2 += s.meetingsMonth2();
+            meetingsMonth3 += s.meetingsMonth3();
+            conversionsThisWeek += s.conversionsThisWeek();
+            conversionsThisMonth += s.conversionsThisMonth();
+            conversionsLastMonth += s.conversionsLastMonth();
+            conversionsMonth0 += s.conversionsMonth0();
+            conversionsMonth1 += s.conversionsMonth1();
+            conversionsMonth2 += s.conversionsMonth2();
+            conversionsMonth3 += s.conversionsMonth3();
         }
     }
 }

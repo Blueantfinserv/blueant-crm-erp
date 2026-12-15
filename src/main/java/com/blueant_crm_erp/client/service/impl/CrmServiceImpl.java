@@ -55,6 +55,7 @@ public class CrmServiceImpl implements CrmService {
     private final ClientFollowUpRepository clientFollowUpRepository;
     private final UserRepository userRepository;
     private final ClientMapper clientMapper;
+    private final com.blueant_crm_erp.lead.service.LeadConversionHelper leadConversionHelper;
 
     @Override
     @Transactional(readOnly = true)
@@ -354,10 +355,10 @@ public class CrmServiceImpl implements CrmService {
         onboarding.setOnboardingStatus(CrmOnboardingStatus.VERIFIED);
         crmOnboardingRepository.save(onboarding);
 
-        // Update Lead stage to CLIENT_ONBOARDED and status to CONVERTED
-        lead.setLeadStatus(LeadStatus.CONVERTED);
-        lead.setLeadStage(LeadStage.CLIENT_ONBOARDED);
-        leadRepository.save(lead);
+        // Update Lead stage to CLIENT_ONBOARDED and ensure CONVERTED status without overwriting conversion attribution
+        Lead lockedLead = leadRepository.findByIdWithLock(lead.getId()).orElse(lead);
+        leadConversionHelper.markConvertedIfFirstTransition(lockedLead, LeadStage.CLIENT_ONBOARDED, null);
+        leadRepository.save(lockedLead);
 
         log.info("CRM verification completed for lead: {}. Client created: {}, CreatedBy: {}, AssignedTo: {}, next follow-up: {}",
                 lead.getLeadCode(), savedClient.getClientCode(),

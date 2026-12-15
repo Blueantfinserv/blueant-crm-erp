@@ -42,6 +42,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManagerFactory;
 import org.hibernate.SessionFactory;
 import org.hibernate.stat.Statistics;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -96,6 +99,7 @@ public class SalesManagementHierarchyDashboardIntegrationTest {
     @Autowired private EntityManagerFactory entityManagerFactory;
     @Autowired private DataSource dataSource;
     @Autowired private JdbcTemplate jdbcTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
     @Autowired private UserDetailsService customUserDetailsService;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private UserService userService;
@@ -148,8 +152,9 @@ public class SalesManagementHierarchyDashboardIntegrationTest {
     void setUp() throws Exception {
         try (Connection conn = dataSource.getConnection()) {
             String catalog = conn.getCatalog();
-            if (!"blueant_crm_test".equalsIgnoreCase(catalog)) {
-                throw new IllegalStateException("SAFETY ABORT: Expected blueant_crm_test but connected to " + catalog);
+            if (catalog == null || (!"blueant_crm_test".equalsIgnoreCase(catalog)
+                    && !"blueant_crm_test_isolated".equalsIgnoreCase(catalog))) {
+                throw new IllegalStateException("SAFETY ABORT: Expected blueant_crm_test* but connected to " + catalog);
             }
         }
 
@@ -190,6 +195,25 @@ public class SalesManagementHierarchyDashboardIntegrationTest {
         bhUser = createUser("BH1_" + tag, "BizHead", "Sinha", bhRole, desigBh, null);
 
         seedMeetings();
+    }
+
+    @AfterEach
+    void tearDownTestData() {
+        if (tag == null) {
+            return;
+        }
+        String mtgPattern = "MTG-" + tag + "-%";
+        String leadPattern = "LD-" + tag + "-%";
+        String userPattern = "%_" + tag;
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            jdbcTemplate.update(
+                    "DELETE mv FROM meeting_verifications mv INNER JOIN meetings m ON m.id = mv.meeting_id WHERE m.meeting_code LIKE ?",
+                    mtgPattern);
+            jdbcTemplate.update("DELETE FROM meetings WHERE meeting_code LIKE ?", mtgPattern);
+            jdbcTemplate.update("DELETE FROM leads WHERE lead_code LIKE ?", leadPattern);
+            jdbcTemplate.update("UPDATE users SET reporting_manager_id = NULL WHERE employee_code LIKE ?", userPattern);
+            jdbcTemplate.update("DELETE FROM users WHERE employee_code LIKE ?", userPattern);
+        });
     }
 
     private User createUser(String empCode, String firstName, String lastName, Role role, Designation desig, User manager) {

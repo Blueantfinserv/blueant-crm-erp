@@ -48,6 +48,7 @@ public class LeadServiceImpl implements LeadService {
     private final com.blueant_crm_erp.meeting.mapper.MeetingMapper meetingMapper;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final com.blueant_crm_erp.lead.service.LeadCodeGeneratorService leadCodeGeneratorService;
+    private final com.blueant_crm_erp.lead.service.LeadConversionHelper leadConversionHelper;
 
     @Override
     public LeadResponse createLead(CreateLeadRequest request, String currentUserEmail) {
@@ -184,15 +185,21 @@ public class LeadServiceImpl implements LeadService {
         leadValidator.validateUpdateLeadStatus(request);
         leadValidator.validateLeadStatusTransition();
 
-        Lead lead = leadRepository.findById(request.getLeadId())
-                .orElseThrow(() -> new LeadNotFoundException(request.getLeadId().toString()));
-        
-        lead.setLeadStatus(request.getLeadStatus());
-        if (request.getLeadStage() != null) {
-            lead.setLeadStage(request.getLeadStage());
-        }
-        if(request.getRemarks() != null) {
-            lead.setRemarks(request.getRemarks());
+        Lead lead;
+        if (LeadStatus.CONVERTED.equals(request.getLeadStatus())) {
+            lead = leadRepository.findByIdWithLock(request.getLeadId())
+                    .orElseThrow(() -> new LeadNotFoundException(request.getLeadId().toString()));
+            leadConversionHelper.markConvertedIfFirstTransition(lead, request.getLeadStage(), request.getRemarks());
+        } else {
+            lead = leadRepository.findById(request.getLeadId())
+                    .orElseThrow(() -> new LeadNotFoundException(request.getLeadId().toString()));
+            lead.setLeadStatus(request.getLeadStatus());
+            if (request.getLeadStage() != null) {
+                lead.setLeadStage(request.getLeadStage());
+            }
+            if (request.getRemarks() != null) {
+                lead.setRemarks(request.getRemarks());
+            }
         }
         lead = leadRepository.save(lead);
         return leadMapper.toResponse(lead);
@@ -217,12 +224,10 @@ public class LeadServiceImpl implements LeadService {
         leadValidator.validateConvertLead(request);
         leadValidator.validateConversionRule(); // PAN, amount etc.
 
-        Lead lead = leadRepository.findById(request.getLeadId())
+        Lead lead = leadRepository.findByIdWithLock(request.getLeadId())
                 .orElseThrow(() -> new LeadNotFoundException(request.getLeadId().toString()));
-        
-        lead.setLeadStatus(LeadStatus.CONVERTED);
-        lead.setLeadStage(LeadStage.COMPLETED);
 
+        leadConversionHelper.markConvertedIfFirstTransition(lead, LeadStage.COMPLETED, null);
 
         lead = leadRepository.save(lead);
         return leadMapper.toResponse(lead);

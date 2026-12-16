@@ -2,11 +2,11 @@
 
 - **Repository:** `Blueantfinserv/blueant-crm-erp`
 - **Branch:** `testing`
-- **Implementation Commit:** `f8cd5b464de716459a469bd9915754d5aa899a5d`
+- **Base Commit:** `386db23d34a915b2367de0bbd75e053491eacbeb` (+ SM-TL Dashboard Enhancements)
 - **Controller:** `com.blueant_crm_erp.meeting.controller.MeetingDashboardController` (`@RequestMapping("/v1/meetings/dashboard")`)
 - **Context Path:** `/api` (`server.servlet.context-path` in `application.yaml`)
 - **Base Path:** `/api/v1/meetings/dashboard`
-- **Default Timezone:** `Asia/Kolkata` (`IST`, `DateTimeUtil.DEFAULT_ZONE`, `JpaAuditingConfig.applicationClock()`, `JacksonConfig`)
+- **Default Timezone:** `Asia/Kolkata` (`IST`, `DateTimeUtil.DEFAULT_ZONE`, `SalesDashboardDateUtil`, `JpaAuditingConfig.applicationClock()`, `JacksonConfig`)
 
 ---
 
@@ -22,8 +22,11 @@
    - [4.4 POST `/api/v1/meetings/dashboard/meetings`](#44-post-apiv1meetingsdashboardmeetings)
    - [4.5 POST `/api/v1/meetings/dashboard/prospects`](#45-post-apiv1meetingsdashboardprospects)
    - [4.6 POST `/api/v1/meetings/dashboard/conversions`](#46-post-apiv1meetingsdashboardconversions)
+   - [4.7 POST `/api/v1/meetings/dashboard/pending-tasks`](#47-post-apiv1meetingsdashboardpending-tasks)
+   - [4.8 POST `/api/v1/meetings/dashboard/weekly-meetings/prospects`](#48-post-apiv1meetingsdashboardweekly-meetingsprospects)
 5. [Dashboard Metrics, Business Rules & `pendingTask` Contract](#5-dashboard-metrics-business-rules--pendingtask-contract)
    - [5.4 Backend-Owned `pendingTask` Contract & Deduplication Rules](#54-backend-owned-pendingtask-contract--deduplication-rules)
+   - [5.5 SM-TL Dashboard Enhancements (Today's Task, Future 7 Days, Weekly Trends, Cumulative 1st–10th)](#55-sm-tl-dashboard-enhancements-todays-task-future-7-days-weekly-trends-cumulative-1st10th)
 6. [Enum Reference](#6-enum-reference)
 7. [Frontend Integration Guide](#7-frontend-integration-guide)
 
@@ -39,8 +42,10 @@ Every endpoint in `MeetingDashboardController` is exposed as HTTP `POST` under `
 | 2 | `POST` | `/api/v1/meetings/dashboard/member-performance` | Preserved + Enhanced (V60–V62) | Flat list of individual `SALES_MANAGER` (`SM`) member performance rows with legacy meeting counts + new Sales Scope KPIs. |
 | 3 | `POST` | `/api/v1/meetings/dashboard/team-performance` | Preserved + Enhanced (V60–V62) | `SM_TL` team-grouped summary + nested `members` array (authorized for `SM_TL`, `SM_HEAD`, `ADMIN`, `SUPER_ADMIN`). |
 | 4 | `POST` | `/api/v1/meetings/dashboard/meetings` | Preserved + Enhanced (`smOnly` in V60) | Server-filtered, paginated, sorted list of Prospect Meetings (`PageResponse<MeetingSummaryResponse>`). |
-| 5 | `POST` | `/api/v1/meetings/dashboard/prospects` | **New (V60)** | Server-filtered, paginated, sorted drill-down for eligible Prospects by bucket (`ALL`, `PENDING`, `OVERDUE`, 30-day contact status, `FOUR_PLUS_MEETINGS`). |
-| 6 | `POST` | `/api/v1/meetings/dashboard/conversions` | **New (V60–V62)** | Server-filtered, paginated, sorted drill-down for **Clients Made** (`Lead -> CONVERTED` immutable event records). |
+| 5 | `POST` | `/api/v1/meetings/dashboard/prospects` | Enhanced | Server-filtered, paginated, sorted drill-down for eligible Prospects by bucket (`ALL`, `PENDING`, `OVERDUE`, `TODAYS_TASK`, `FUTURE_7_DAYS`, 30-day contact status, `FOUR_PLUS_MEETINGS`, `MIN_COMPLETED_MEETINGS`), enriched with active/last meeting & remarks details. |
+| 6 | `POST` | `/api/v1/meetings/dashboard/conversions` | Enhanced | Server-filtered, paginated, sorted drill-down for **Clients Made** (`Lead -> CONVERTED` immutable event records), enriched with `clientId`, `clientCode`, `lastRemarks`, and `completedMeetingsCount`. |
+| 7 | `POST` | `/api/v1/meetings/dashboard/pending-tasks` | **New (SM-TL Enhancement)** | Task-level paginated drill-down matching `pendingTask` (`taskScope = PENDING`) and `todaysTask` (`taskScope = TODAY`) with exact 1:1 `totalElements` parity. |
+| 8 | `POST` | `/api/v1/meetings/dashboard/weekly-meetings/prospects` | **New (SM-TL Enhancement)** | Unique-prospect paginated drill-down matching `weeklyConductedProspectTrend` weekly bars (`COUNT(DISTINCT lead_id)` per week). |
 
 > **Note on other repository controllers:** Separate pre-existing non-Sales-TL dashboard endpoints exist in `DashboardController` (`GET /api/v1/dashboards/summary`, `GET /api/v1/dashboards/pipeline`) and `LeadController` (`GET /api/v1/leads/dashboard`); those are outside the Sales TL Meeting Dashboard V60/V61/V62 implementation.
 
@@ -278,6 +283,8 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
          "pendingLeads": 36,
          "overdueLeads": 9,
          "pendingTask": 36,
+         "todaysTask": 8,
+         "future7DaysTask": 25,
          "meetings": {
            "today": 2,
            "thisWeek": 6,
@@ -306,7 +313,27 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
            "onceMet": 20,
            "twiceOrMoreMet": 11
          },
-         "prospectsWithFourPlusMeetings": 5
+         "prospectsWithFourPlusMeetings": 5,
+         "weeklyConversionTrend": [
+           { "weekStart": "2026-11-01", "weekEnd": "2026-11-01", "label": "01 Nov 2026", "count": 0 },
+           { "weekStart": "2026-11-02", "weekEnd": "2026-11-08", "label": "02 Nov - 08 Nov 2026", "count": 2 }
+         ],
+         "weeklyConductedProspectTrend": [
+           { "weekStart": "2026-11-01", "weekEnd": "2026-11-01", "label": "01 Nov 2026", "count": 1 },
+           { "weekStart": "2026-11-02", "weekEnd": "2026-11-08", "label": "02 Nov - 08 Nov 2026", "count": 12 }
+         ],
+         "cumulativeProspectMeetings": [
+           { "threshold": 1, "label": "1st", "count": 31 },
+           { "threshold": 2, "label": "2nd", "count": 22 },
+           { "threshold": 3, "label": "3rd", "count": 11 },
+           { "threshold": 4, "label": "4th", "count": 5 },
+           { "threshold": 5, "label": "5th", "count": 3 },
+           { "threshold": 6, "label": "6th", "count": 2 },
+           { "threshold": 7, "label": "7th", "count": 1 },
+           { "threshold": 8, "label": "8th", "count": 1 },
+           { "threshold": 9, "label": "9th", "count": 0 },
+           { "threshold": 10, "label": "10th", "count": 0 }
+         ]
        },
        "ownDashboardMetrics": {
          "totalMembers": 1,
@@ -314,6 +341,8 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
          "pendingLeads": 2,
          "overdueLeads": 0,
          "pendingTask": 2,
+         "todaysTask": 1,
+         "future7DaysTask": 1,
          "meetings": {
            "today": 0,
            "thisWeek": 1,
@@ -342,7 +371,12 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
            "onceMet": 2,
            "twiceOrMoreMet": 0
          },
-         "prospectsWithFourPlusMeetings": 0
+         "prospectsWithFourPlusMeetings": 0,
+         "weeklyConversionTrend": [],
+         "weeklyConductedProspectTrend": [],
+         "cumulativeProspectMeetings": [
+           { "threshold": 1, "label": "1st", "count": 2 }
+         ]
        }
      }
    }
@@ -356,10 +390,15 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
       - `totalMembers` (`int`): Count of distinct eligible SMs in `effectiveSms`.
       - `totalLeads`, `pendingLeads`, `overdueLeads` (`long`): Eligible assigned prospect counts.
       - `pendingTask` (`long`): Non-overlapping sum of eligible non-overdue actionable leads without an active scheduled/rescheduled `FOLLOW_UP` meeting plus eligible active scheduled/rescheduled `FOLLOW_UP` meeting tasks on eligible non-overdue prospects (see [Section 5.4](#54-backend-owned-pendingtask-contract--deduplication-rules)).
+      - `todaysTask` (`long`): Non-overlapping actionable tasks due today (IST) across eligible non-overdue prospects (`today_active_meeting_count`, or `1` when `has_active_task = 0` and `COALESCE(DATE(l.next_plan_date), COALESCE(l.assignment_date, DATE(l.assigned_at))) = today`).
+      - `future7DaysTask` (`long`): Current eligible prospects with `0` completed conducted eligible meetings during the previous IST Monday–Sunday calendar week (`SalesDashboardDateUtil.previousWeekMonday`..`previousWeekSunday`).
       - `meetings` (`MeetingPeriodMetrics`): `today`, `thisWeek`, `thisMonth`, `lastMonth`, and 4-element `monthlyTrend`.
       - `conversions` (`ClientConversionMetrics`): `thisWeek`, `thisMonth`, `lastMonth`, and 4-element `monthlyTrend`.
       - `last30DaysContactStatus` (`ContactStatus30DaysMetrics`): `notMet`, `onceMet`, `twiceOrMoreMet`.
       - `prospectsWithFourPlusMeetings` (`long`): Eligible prospects with >= 4 completed eligible meetings.
+      - `weeklyConversionTrend` (`WeeklyTrendPoint[]`): Chronological IST calendar weeks from `2026-11-01` (Week 1 partial Sunday `2026-11-01`, then `Mon..Sun`, current week capped at `today`) counting distinct conversions via `converted_at` + `converted_sales_person_id`.
+      - `weeklyConductedProspectTrend` (`WeeklyTrendPoint[]`): Chronological IST calendar weeks from `2026-11-01` counting **unique prospects met per week** (`COUNT(DISTINCT m.lead_id)`) across `m.assigned_employee_id IN (:scopedIds)` so team rollups deduplicate multi-meeting and multi-SM touches on the same prospect within the same week.
+      - `cumulativeProspectMeetings` (`CumulativeMeetingThresholdPoint[]`): 10 cumulative thresholds (`threshold` `1..10`, `label` `"1st".."10th"`) counting current eligible prospects with `>= threshold` completed conducted eligible meetings (prospects with > 10 count in all 10 bars).
     - `ownDashboardMetrics` (`SalesScopeDashboardMetrics`): Identical structure calculated strictly for `callerUserId` (`totalMembers = 1`).
 11. **Pagination & Sorting:** Not paginated; single summary object.
 12. **Error Responses:** `400` (`fromDate > toDate`, negative ID, list > 50, keyword > 100), `401`, `403`.
@@ -408,6 +447,8 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
          "pendingLeads": 15,
          "overdueLeads": 3,
          "pendingTask": 15,
+         "todaysTask": 3,
+         "future7DaysTask": 10,
          "completedMeetingsToday": 1,
          "completedMeetingsThisWeek": 3,
          "completedMeetingsThisMonth": 7,
@@ -426,7 +467,7 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
 10. **Response Field Descriptions (`MemberMeetingPerformanceResponse`):**
     - `employeeId` (`long`), `employeeCode` (`string`), `employeeName` (`string`), `roleCode` (`string`, `"SALES_MANAGER"`), `reportingManagerId` (`long`).
     - Legacy counters (`totalMeetings` .. `clarificationMeetings`): Meeting counts assigned to this SM matching request filters.
-    - Sales Scope KPIs (`totalLeads`, `pendingLeads`, `overdueLeads`, `pendingTask`, `completedMeetingsToday`, `completedMeetingsThisWeek`, `completedMeetingsThisMonth`, `completedMeetingsLastMonth`, `conversionsThisWeek`, `conversionsThisMonth`, `conversionsLastMonth`, `notMetLast30Days`, `onceMetLast30Days`, `twiceOrMoreMetLast30Days`, `prospectsWithFourPlusMeetings`): Exact per-SM breakdown corresponding to `/summary.data.teamMetrics`.
+    - Sales Scope KPIs (`totalLeads`, `pendingLeads`, `overdueLeads`, `pendingTask`, `todaysTask`, `future7DaysTask`, `completedMeetingsToday`, `completedMeetingsThisWeek`, `completedMeetingsThisMonth`, `completedMeetingsLastMonth`, `conversionsThisWeek`, `conversionsThisMonth`, `conversionsLastMonth`, `notMetLast30Days`, `onceMetLast30Days`, `twiceOrMoreMetLast30Days`, `prospectsWithFourPlusMeetings`): Exact per-SM breakdown corresponding to `/summary.data.teamMetrics`.
 11. **Pagination & Sorting:** Unpaginated list sorted by `firstName ASC, lastName ASC, id ASC` (`UserRepository.findHierarchyMembersByManagerIdsAndRoleCodes`). Returns `[]` if caller has zero direct/filtered active SMs.
 12. **Error Responses:** `400`, `401`, `403`.
 13. **Data Scope & Authorization:** Returns only eligible `SALES_MANAGER` members (`scope.effectiveSms()`). Excludes caller `SM_TL`, `SM_HEAD`, inactive/locked users, and RM/SC/PC users. A `SALES_MANAGER` caller receives a 1-element list containing only themselves.
@@ -473,6 +514,8 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
          "pendingLeads": 36,
          "overdueLeads": 9,
          "pendingTask": 36,
+         "todaysTask": 8,
+         "future7DaysTask": 25,
          "completedMeetingsToday": 2,
          "completedMeetingsThisWeek": 6,
          "completedMeetingsThisMonth": 15,
@@ -526,7 +569,7 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
 10. **Response Field Descriptions (`TeamMeetingPerformanceResponse`):**
     - `smTlId` (`long`), `smTlEmployeeCode` (`string`), `smTlName` (`string`), `memberCount` (`int`, count of filtered direct `SALES_MANAGER`s in `members`).
     - Legacy counters (`totalMeetings` .. `clarificationMeetings`): Sum across the `SM_TL` (if in `effectiveEmployeeIds`) **plus** filtered direct SMs.
-    - Sales Scope KPIs (`totalLeads` .. `prospectsWithFourPlusMeetings`, including `pendingTask`): Sum strictly across filtered direct SMs (`members`), **excluding** the `SM_TL`'s own prospects/conversions/meetings.
+    - Sales Scope KPIs (`totalLeads` .. `prospectsWithFourPlusMeetings`, including `pendingTask`, `todaysTask`, `future7DaysTask`): Sum strictly across filtered direct SMs (`members`), **excluding** the `SM_TL`'s own prospects/conversions/meetings.
     - `members`: `List<MemberMeetingPerformanceResponse>` containing each eligible direct SM under `smTlId`.
 11. **Pagination & Sorting:** Unpaginated list ordered by `effectiveSmTls` (`firstName ASC, lastName ASC, id ASC` from DB; for `SM_TL` caller, `[caller]`).
 12. **Error Responses:** `400`, `401`, **`403`** (explicitly thrown if caller role is `SALES_MANAGER`, or on cross-hierarchy filter).
@@ -671,7 +714,8 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
 8. **Request Fields (`ProspectDashboardDrilldownRequest`):**
    | Field | Type | Required | Default | Validation / Notes |
    |---|---|---|---|---|
-   | `bucket` | `ProspectBucket` enum | Optional | `ALL` | One of: `ALL`, `PENDING`, `OVERDUE`, `NOT_MET_30D`, `ONCE_MET_30D`, `TWICE_OR_MORE_MET_30D`, `FOUR_PLUS_MEETINGS`. Null defaults to `ALL`. |
+   | `bucket` | `ProspectBucket` enum | Optional | `ALL` | One of: `ALL`, `PENDING`, `OVERDUE`, `TODAYS_TASK`, `FUTURE_7_DAYS`, `NOT_MET_30D`, `ONCE_MET_30D`, `TWICE_OR_MORE_MET_30D`, `FOUR_PLUS_MEETINGS`, `MIN_COMPLETED_MEETINGS`. Null defaults to `ALL`. |
+   | `minCompletedMeetings` | `Integer` | Conditional | `null` | **Required (1–10)** when `bucket = MIN_COMPLETED_MEETINGS` (`@Min(1) @Max(10)`, HTTP `400` if omitted/out of range); ignored otherwise. |
    | `keyword` | `string` | Optional | `null` | `@Size(max = 100)`. Matches `lead_code`, `client_name`, `mobile_number`, `email`, assigned SM `employee_code`/`first_name`/`last_name`/full name. |
    | `fromDate` | `LocalDate` (`yyyy-MM-dd`) | Optional | `null` | **Applied only when `bucket = FOUR_PLUS_MEETINGS`**; ignored by other buckets. Validates `fromDate <= toDate` whenever both sent. |
    | `toDate` | `LocalDate` (`yyyy-MM-dd`) | Optional | `null` | **Applied only when `bucket = FOUR_PLUS_MEETINGS`**. |
@@ -713,6 +757,15 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
            "completedMeetingsLast30Days": 1,
            "completedMeetingsCount": 2,
            "contactStatus30Days": "ONCE_MET",
+           "lastMeetingDate": "2026-12-10",
+           "lastRemarks": "Reviewed KYCs and confirmed follow-up",
+           "nextFollowupDate": "2026-12-18",
+           "dueDate": "2026-12-18",
+           "activeMeetingId": 915,
+           "activeMeetingCode": "BA-MTG-2026-000915",
+           "activeMeetingTitle": "Portfolio Walkthrough",
+           "activeMeetingNumber": 2,
+           "activeMeetingStatus": "SCHEDULED",
            "createdAt": "2026-11-09 16:20:00"
          }
        ],
@@ -743,6 +796,7 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
       - Assigned salesperson: `assignedSalesPersonId` (`Long | null`), `assignedEmployeeCode` (`string | null`), `assignedEmployeeName` (`string | null`).
       - Activity / aging: `assignmentDate` (`LocalDate | null`: `COALESCE(l.assignment_date, DATE(l.assigned_at))`), `assignedAt` (`LocalDateTime | null`), `lastUpdatedDate` (`LocalDate | null`), `hasActiveMeetingTask` (`boolean`: `true` if >= 1 active `SCHEDULED` or `RESCHEDULED` meeting), `lastVerifiedDate` (`LocalDate | null`: latest `DATE(verified_at)` on verified `COMPLETED`/`NOT_CONDUCTED` active meeting), `overdue` (`boolean`: `true` iff `lastUpdatedDate != null && lastUpdatedDate < today.minusDays(15)` IST).
       - Contact counts: `completedMeetingsLast30Days` (`long`), `completedMeetingsCount` (`long`: lifetime or within `[fromDate, toDate]` when `bucket = FOUR_PLUS_MEETINGS`), `contactStatus30Days` (`string`: `"NOT_MET"` | `"ONCE_MET"` | `"TWICE_OR_MORE_MET"`).
+      - Active / last meeting & task enrichment (batched per page): `lastMeetingDate` (`LocalDate | null`), `lastRemarks` (`string | null`), `nextFollowupDate` (`LocalDate | null`), `dueDate` (`LocalDate | null`), `activeMeetingId` (`Long | null`), `activeMeetingCode` (`string | null`), `activeMeetingTitle` (`string | null`), `activeMeetingNumber` (`Integer | null`), `activeMeetingStatus` (`MeetingStatus | null`).
       - Audit: `createdAt` (`LocalDateTime | null`).
 11. **Pagination & Sorting (`Pageable` Binding):**
     - **Binding mechanism:** **URL query-parameter-based** via Spring MVC `Pageable` (`?page=0&size=20&sort=lastUpdatedDate,asc`), validated by `MeetingSearchCriteriaHelper.validatePageBounds`. **NOT** request-body-based (`ProspectDashboardDrilldownRequest` contains no pagination/sort properties).
@@ -815,7 +869,11 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
            "convertedEmployeeName": "Aarav Mehta",
            "assignedSalesPersonId": 101,
            "assignedEmployeeCode": "SM101",
-           "assignedEmployeeName": "Aarav Mehta"
+           "assignedEmployeeName": "Aarav Mehta",
+           "clientId": 218,
+           "clientCode": "CL000218",
+           "lastRemarks": "Closed after 2nd follow-up",
+           "completedMeetingsCount": 2
          }
        ],
        "pageNumber": 0,
@@ -838,6 +896,9 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
     - `convertedAt` (`LocalDateTime`): First `Lead -> CONVERTED` timestamp in `Asia/Kolkata`.
     - `convertedSalesPersonId` (`long`), `convertedEmployeeCode` (`string`), `convertedEmployeeName` (`string | null`): Immutable SM attribution captured at conversion time.
     - `assignedSalesPersonId` (`long | null`), `assignedEmployeeCode` (`string | null`), `assignedEmployeeName` (`string | null`): Current assignee (may differ from `convertedSalesPerson*` if reassigned/transferred later).
+    - `clientId` (`Long | null`), `clientCode` (`string | null`): Linked `clients` record (`lead_id = l.id` and `is_deleted = 0`), when present.
+    - `lastRemarks` (`string | null`): Latest completed meeting remark falling back to lead `meeting_remarks` / `remarks`.
+    - `completedMeetingsCount` (`long`): Lifetime completed conducted eligible-mode meetings on this lead.
 11. **Pagination & Sorting (`Pageable` Binding):**
     - **Binding mechanism:** **URL query-parameter-based** via Spring MVC `Pageable` (`?page=0&size=20&sort=convertedAt,desc`), NOT request-body-based.
     - Query params: `page` (default `0`), `size` (default `20`, max `100`), `sort`.
@@ -847,6 +908,199 @@ Only **active, non-deleted users** (`deleted = false`, `status = ACTIVE`, `accou
 12. **Error Responses:** `400`, `401`, `403`.
 13. **Data Scope & Authorization:** Queries `leads l WHERE l.is_deleted = 0 AND l.converted_at IS NOT NULL AND l.converted_sales_person_id IN (:targetIds)`. Legacy `CONVERTED` rows created before V60 (`converted_at IS NULL`) and soft-deleted leads (`is_deleted = 1`) are excluded; historical timestamps are never fabricated.
 14. **Frontend Example:** See [Section 7.4](#74-prospect-conversion-and-meeting-drilldowns).
+
+---
+
+### 4.7 POST `/api/v1/meetings/dashboard/pending-tasks`
+
+1. **HTTP Method:** `POST`
+2. **Exact URL:** `/api/v1/meetings/dashboard/pending-tasks?page=0&size=20&sort=dueDate,asc`
+3. **Purpose:** Unified task-level drill-down returning exact 1:1 `totalElements` parity with `summary.data.teamMetrics.pendingTask` (`taskScope = "PENDING"`) and `summary.data.teamMetrics.todaysTask` (`taskScope = "TODAY"`).
+4. **Authentication:** Required (`Bearer` JWT).
+5. **Authorized Roles / Authorities:**
+   `@PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")`.
+6. **Request Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`, `Accept: application/json`.
+7. **Exact Request JSON:**
+   ```json
+   {
+     "taskScope": "TODAY",
+     "taskType": null,
+     "keyword": "",
+     "meetingModes": ["PHYSICAL", "ONLINE", "PHONE"],
+     "smOnly": true,
+     "smEmployeeId": null,
+     "smEmployeeIds": [],
+     "smTlEmployeeId": null,
+     "smTlEmployeeIds": []
+   }
+   ```
+8. **Request Fields (`PendingTaskDrilldownRequest`):**
+   | Field | Type | Required | Default | Validation / Notes |
+   |---|---|---|---|---|
+   | `taskScope` | `TaskScope` enum | Optional | `PENDING` | `PENDING` (matches `pendingTask`) or `TODAY` (matches `todaysTask`). |
+   | `taskType` | `TaskType` enum | Optional | `null` | `null` returns unified list; `LEAD_TASK`, `FOLLOW_UP_MEETING`, or `MEETING_TASK`. |
+   | `keyword` | `string` | Optional | `null` | `@Size(max = 100)`. Matches `lead_code`, `client_name`, `mobile_number`, `email`, assigned SM `employee_code`/`first_name`/`last_name`/full name. |
+   | `meetingModes` | `MeetingMode[]` | Optional | All 3 modes | `@Size(max = 10)`. Eligible modes `PHYSICAL`, `ONLINE`, `PHONE`. |
+   | `smEmployeeId` | `Long` | Optional | `null` | Must be `> 0` and in authorized scope. |
+   | `smEmployeeIds` | `Long[]` | Optional | `null` | `@Size(max = 50)`. |
+   | `smTlEmployeeId` | `Long` | Optional | `null` | Must be `> 0` and authorized `SM_TL`. |
+   | `smTlEmployeeIds` | `Long[]` | Optional | `null` | `@Size(max = 50)`. |
+   | `smOnly` | `Boolean` | Optional | `true` | `true`/omitted queries `effectiveSmIds`; `false` queries `effectiveEmployeeIds`. |
+9. **Exact Successful Response JSON (`200 OK`):**
+   ```json
+   {
+     "success": true,
+     "status": 200,
+     "message": "Request processed successfully.",
+     "timestamp": "2026-12-15 12:35:00",
+     "data": {
+       "content": [
+         {
+           "taskType": "FOLLOW_UP_MEETING",
+           "leadId": 504,
+           "leadCode": "LD000504",
+           "uniqueLeadId": "BA-LD-2026-00504",
+           "clientName": "Rohan Sharma",
+           "mobileNumber": "9876543210",
+           "email": "rohan.sharma@example.com",
+           "location": "Mumbai",
+           "leadStatus": "MEETING_SCHEDULED",
+           "leadStage": "FOLLOW_UP",
+           "priority": "HIGH",
+           "assignedSalesPersonId": 101,
+           "assignedEmployeeCode": "SM101",
+           "assignedEmployeeName": "Aarav Mehta",
+           "meetingId": 915,
+           "meetingCode": "BA-MTG-2026-000915",
+           "meetingTitle": "KYC Review Call",
+           "meetingNumber": 2,
+           "meetingType": "FOLLOW_UP",
+           "meetingMode": "ONLINE",
+           "meetingStatus": "SCHEDULED",
+           "meetingDate": "2026-12-15",
+           "meetingTime": "10:00:00",
+           "dueDate": "2026-12-15",
+           "nextFollowupDate": "2026-12-22",
+           "lastMeetingDate": "2026-12-10",
+           "lastRemarks": "Scheduled for today",
+           "assignmentDate": "2026-12-05",
+           "assignedAt": "2026-12-05 10:00:00",
+           "lastUpdatedDate": "2026-12-10",
+           "completedMeetingsCount": 1
+         }
+       ],
+       "pageNumber": 0,
+       "pageSize": 20,
+       "totalElements": 8,
+       "totalPages": 1,
+       "first": true,
+       "last": true,
+       "hasNext": false,
+       "hasPrevious": false,
+       "empty": false,
+       "sort": "dueDate: ASC,lastUpdatedDate: ASC,id: DESC"
+     }
+   }
+   ```
+10. **Pagination & Sorting (`Pageable` Binding):**
+    - URL query params `page` (default `0`), `size` (`1..100`, default `20`), `sort`.
+    - Default sort: `(dueDate IS NULL) ASC, dueDate ASC, (lastUpdatedDate IS NULL) ASC, lastUpdatedDate ASC, lead_id DESC, COALESCE(meeting_id, 0) DESC`.
+    - **Allowed sort keys (`ALLOWED_PENDING_TASK_SORT_KEYS`):**
+      `id`, `leadId`, `taskType`, `leadCode`, `clientName`, `dueDate`, `lastUpdatedDate`, `meetingDate`, `assignedEmployeeName`.
+11. **Error Responses:** `400`, `401`, `403`.
+
+---
+
+### 4.8 POST `/api/v1/meetings/dashboard/weekly-meetings/prospects`
+
+1. **HTTP Method:** `POST`
+2. **Exact URL:** `/api/v1/meetings/dashboard/weekly-meetings/prospects?page=0&size=20&sort=meetingDate,desc`
+3. **Purpose:** Unique-prospect paginated drill-down matching `weeklyConductedProspectTrend` weekly buckets. Even if a prospect had multiple completed meetings in the week across one or more team SMs, the prospect appears **once** (`ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY m.meeting_date DESC, m.id DESC) = 1`) with its latest representative meeting metadata and `weekMeetingsCount`.
+4. **Authentication:** Required (`Bearer` JWT).
+5. **Authorized Roles / Authorities:**
+   `@PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")`.
+6. **Request Headers:** `Authorization: Bearer <token>`, `Content-Type: application/json`, `Accept: application/json`.
+7. **Exact Request JSON:**
+   ```json
+   {
+     "weekStart": "2026-12-07",
+     "fromDate": null,
+     "toDate": null,
+     "keyword": "",
+     "meetingModes": ["PHYSICAL", "ONLINE", "PHONE"],
+     "smOnly": true,
+     "smEmployeeId": null,
+     "smEmployeeIds": [],
+     "smTlEmployeeId": null,
+     "smTlEmployeeIds": []
+   }
+   ```
+8. **Request Fields (`WeeklyMeetingProspectDrilldownRequest`):**
+   | Field | Type | Required | Default | Validation / Notes |
+   |---|---|---|---|---|
+   | `weekStart` | `LocalDate` (`yyyy-MM-dd`) | Optional | Current IST Monday | Used when `fromDate`/`toDate` are omitted (`from = weekStart`, `to = endOfWeekSunday(weekStart)` capped at `today` when in current week). |
+   | `fromDate` | `LocalDate` (`yyyy-MM-dd`) | Optional | Derived | Explicit range start override; must be `<= toDate`. |
+   | `toDate` | `LocalDate` (`yyyy-MM-dd`) | Optional | Derived | Explicit range end override (matches `WeeklyTrendPoint.weekEnd`). |
+   | `keyword` | `string` | Optional | `null` | `@Size(max = 100)`. Matches `meeting_code`, `client_name`, `lead_code`, `mobile_number`, assigned SM `employee_code`/`first_name`/`last_name`/full name. |
+   | `meetingModes` | `MeetingMode[]` | Optional | All 3 modes | `@Size(max = 10)`. |
+   | `smEmployeeId` / `Ids` / `smTlEmployeeId` / `Ids` / `smOnly` | — | Optional | `smOnly = true` | Validated by `SalesHierarchyScopeResolver`. |
+9. **Exact Successful Response JSON (`200 OK`):**
+   ```json
+   {
+     "success": true,
+     "status": 200,
+     "message": "Request processed successfully.",
+     "timestamp": "2026-12-15 12:35:00",
+     "data": {
+       "content": [
+         {
+           "leadId": 504,
+           "leadCode": "LD000504",
+           "uniqueLeadId": "BA-LD-2026-00504",
+           "clientName": "Rohan Sharma",
+           "mobileNumber": "9876543210",
+           "email": "rohan.sharma@example.com",
+           "location": "Mumbai",
+           "leadStatus": "WORK_IN_PROGRESS",
+           "leadStage": "FOLLOW_UP",
+           "priority": "HIGH",
+           "assignedSalesPersonId": 101,
+           "assignedEmployeeCode": "SM101",
+           "assignedEmployeeName": "Aarav Mehta",
+           "meetingId": 918,
+           "meetingCode": "BA-MTG-2026-000918",
+           "meetingTitle": "Portfolio Review",
+           "meetingNumber": 3,
+           "meetingType": "FOLLOW_UP",
+           "meetingMode": "ONLINE",
+           "meetingStatus": "COMPLETED",
+           "meetingDate": "2026-12-11",
+           "meetingTime": "10:00:00",
+           "nextFollowupDate": "2026-12-18",
+           "lastRemarks": "Agreed to finalise allocation",
+           "weekMeetingsCount": 2,
+           "completedMeetingsCount": 5
+         }
+       ],
+       "pageNumber": 0,
+       "pageSize": 20,
+       "totalElements": 12,
+       "totalPages": 1,
+       "first": true,
+       "last": true,
+       "hasNext": false,
+       "hasPrevious": false,
+       "empty": false,
+       "sort": "meetingDate: DESC,id: DESC"
+     }
+   }
+   ```
+10. **Pagination & Sorting (`Pageable` Binding):**
+    - URL query params `page` (default `0`), `size` (`1..100`, default `20`), `sort`.
+    - Default sort: `meetingDate DESC, meetingId DESC, leadId DESC`.
+    - **Allowed sort keys (`ALLOWED_WEEKLY_MEETING_SORT_KEYS`):**
+      `id`, `leadId`, `meetingDate`, `leadCode`, `clientName`, `weekMeetingsCount`, `assignedEmployeeName`.
+11. **Error Responses:** `400`, `401`, `403`.
 
 ---
 
@@ -928,11 +1182,45 @@ The backend exposes a first-class, deduplicated **`pendingTask`** field across t
   - **`SM_HEAD`:** `teamMetrics.pendingTask` aggregates strictly active descendant `SALES_MANAGER`s across authorized `SM_TL` teams (excludes caller Head and TLs); `ownDashboardMetrics.pendingTask` holds the caller Head's own `pendingTask` count separately.
   - **`ADMIN` / `SUPER_ADMIN`:** `teamMetrics.pendingTask` aggregates across all active `SALES_MANAGER`s (filterable by `smTlEmployeeId`/`smEmployeeId`); cross-hierarchy filters for lower roles return HTTP `403`.
 
+### 5.5 SM-TL Dashboard Enhancements (Today's Task, Future 7 Days, Weekly Trends, Cumulative 1st–10th)
+
+1. **`todaysTask` (Today's Task — IST):**
+   - For eligible non-overdue prospects (`lastUpdatedDate IS NULL OR lastUpdatedDate >= today - 15 days`):
+     - If active scheduled/rescheduled eligible-mode meetings with `m.meeting_date = today` exist, counts those scheduled meetings due today (`mt.today_active_meeting_count`).
+     - Otherwise, if the lead has no active scheduled/rescheduled meeting (`mt.has_active_task = 0`) and `COALESCE(DATE(l.next_plan_date), COALESCE(l.assignment_date, DATE(l.assigned_at))) = today`, contributes `1`.
+   - Overdue parent prospects, future scheduled meetings, and completed meetings do not contribute to `todaysTask`.
+   - Matches `POST /api/v1/meetings/dashboard/pending-tasks` (`taskScope = TODAY`) 1:1.
+
+2. **`future7DaysTask` (Future 7 Days Task — Unmet Last Week):**
+   - Counts current eligible team prospects having `0` `COMPLETED + CONDUCTED` eligible-mode meetings during the **previous IST Monday–Sunday calendar week** (`SalesDashboardDateUtil.previousWeekMonday(today)` .. `previousWeekSunday(today)`).
+   - Matches `POST /api/v1/meetings/dashboard/prospects` (`bucket = FUTURE_7_DAYS`) 1:1.
+
+3. **`weeklyConversionTrend` (Client Created Trend — Weekly from `2026-11-01` IST):**
+   - Chronological weekly buckets anchored at `SalesDashboardCriteria.WEEKLY_TREND_START_DATE` (`2026-11-01`, Sunday -> partial Week 1 `2026-11-01..2026-11-01`, then `Mon..Sun`, current week capped at `today`). Returns empty list when `today < 2026-11-01`.
+   - Uses immutable `l.converted_at` + `l.converted_sales_person_id` (preserving original SM attribution after transfers).
+   - Drill-down: `POST /api/v1/meetings/dashboard/conversions` with `{ fromDate: weekStart, toDate: weekEnd }`.
+
+4. **`weeklyConductedProspectTrend` (Meeting Conducted Trend — Weekly from `2026-11-01` IST):**
+   - Same chronological week windows starting `2026-11-01` IST, counting **unique prospects met per week** (`COUNT(DISTINCT m.lead_id)`) over historical `m.assigned_employee_id IN (:scopedIds)` (`COMPLETED + CONDUCTED`, eligible modes, `l.is_deleted = 0`). Team rollups execute directly across `scope.effectiveSmIds()` so a prospect met by two team SMs in the same week is counted once.
+   - Drill-down: `POST /api/v1/meetings/dashboard/weekly-meetings/prospects` with `{ weekStart }` (or `{ fromDate: weekStart, toDate: weekEnd }`).
+
+5. **`cumulativeProspectMeetings` (1st to 10th Cumulative Prospect Meeting Graph):**
+   - Ten cumulative threshold buckets (`threshold = 1..10`, `label = "1st".."10th"`) counting current eligible prospects with `>= threshold` lifetime `COMPLETED + CONDUCTED` eligible-mode meetings. A prospect with 5 meetings contributes to `1st`–`5th`; a prospect with > 10 contributes to all 10 thresholds.
+   - Drill-down: `POST /api/v1/meetings/dashboard/prospects` with `{ bucket: "MIN_COMPLETED_MEETINGS", minCompletedMeetings: <1..10> }`.
+
+> **Pending Product Confirmations (Documented Defaults Preserved Until Explicitly Changed):**
+> 1. **Today's Task unscheduled due date:** Implemented as `COALESCE(DATE(l.next_plan_date), COALESCE(l.assignment_date, DATE(l.assigned_at))) = today` when `has_active_task = 0`. Awaiting SM UI code confirmation if `last_call_date` or another column is used.
+> 2. **Future 7 Days Task:** Excludes prospects based on `COMPLETED + CONDUCTED` eligible-mode meetings during the previous calendar week (so `NOT_CONDUCTED` / `CANCELLED` rows keep the prospect in `future7DaysTask`). Awaiting confirmation if `OVERDUE` prospects or non-conducted meetings should be treated differently.
+> 3. **Cumulative `1st`–`10th` "outside-active" scope:** Preserves active eligible prospect filters (`EXCLUDED_PROSPECT_STATUSES`, non-deleted, active team SMs). Historical converted/removed prospects are excluded from cumulative prospect bars unless product specifies otherwise.
+> 4. **Staging `347 vs 79` PC UI verification:** Direct MySQL `blueant_crm` access and Process Coordinator UI source were not touched; exact staging payload audit remains separate.
+
 ---
 
 ## 6. Enum Reference
 
-- **`ProspectBucket`**: `ALL`, `PENDING`, `OVERDUE`, `NOT_MET_30D`, `ONCE_MET_30D`, `TWICE_OR_MORE_MET_30D`, `FOUR_PLUS_MEETINGS`
+- **`ProspectBucket`**: `ALL`, `PENDING`, `OVERDUE`, `TODAYS_TASK`, `FUTURE_7_DAYS`, `NOT_MET_30D`, `ONCE_MET_30D`, `TWICE_OR_MORE_MET_30D`, `FOUR_PLUS_MEETINGS`, `MIN_COMPLETED_MEETINGS`
+- **`TaskScope`** (`/pending-tasks`): `PENDING`, `TODAY`
+- **`TaskType`** (`/pending-tasks`): `LEAD_TASK`, `FOLLOW_UP_MEETING`, `MEETING_TASK`
 - **`MeetingMode`**: `PHYSICAL`, `ONLINE`, `PHONE` (all 3 are eligible)
 - **`MeetingStatus`**: `SCHEDULED`, `COMPLETED`, `RESCHEDULED`, `CANCELLED`, `NO_SHOW`, `NOT_CONDUCTED`
 - **`MeetingConductStatus`**: `CONDUCTED`, `NOT_CONDUCTED`
@@ -957,9 +1245,11 @@ Because scope and caller identity are resolved on the backend from the JWT token
   - *(Conditional on role known from login/JWT)* `POST /api/v1/meetings/dashboard/team-performance` — **call only when caller is `SM_TL`, `SM_HEAD`, `ADMIN`, or `SUPER_ADMIN`**, never when caller role is `SALES_MANAGER` (otherwise it returns `403`).
 - **Or (if role is unknown before initial render):** Call `/summary` first -> inspect `data.callerRoleCode` -> only fetch `/team-performance` if `callerRoleCode !== 'SALES_MANAGER'`.
 - **Execute on user drill-down (card click / tab / pagination / search):**
-  - Prospect cards (`Total`, `Pending`, `Overdue`, `Not Met`, `Once Met`, `Twice/More`, `4+ Meetings`) -> `POST /api/v1/meetings/dashboard/prospects?page=0&size=20`
-  - Conversion cards (`This Week`, `This Month`, `Last Month`, Trend bar click) -> `POST /api/v1/meetings/dashboard/conversions?page=0&size=20`
-  - Meeting cards (`Today`, `This Week`, `This Month`, `Last Month`, Trend bar click) -> `POST /api/v1/meetings/dashboard/meetings?page=0&size=20` with `smOnly: true`, `meetingStatuses: ["COMPLETED"]`, `meetingConducted: ["CONDUCTED"]`
+  - Prospect cards (`Total`, `Pending`, `Overdue`, `Future 7 Days`, `Not Met`, `Once Met`, `Twice/More`, `4+ Meetings`, `1st–10th Bars`) -> `POST /api/v1/meetings/dashboard/prospects?page=0&size=20`
+  - Task cards (`Pending Task`, `Today's Task`) -> `POST /api/v1/meetings/dashboard/pending-tasks?page=0&size=20`
+  - Conversion cards (`This Week`, `This Month`, `Last Month`, Monthly/Weekly Trend bar click) -> `POST /api/v1/meetings/dashboard/conversions?page=0&size=20`
+  - Meeting period/monthly cards (`Today`, `This Week`, `This Month`, `Last Month`, Monthly Trend bar click) -> `POST /api/v1/meetings/dashboard/meetings?page=0&size=20` with `smOnly: true`, `meetingStatuses: ["COMPLETED"]`, `meetingConducted: ["CONDUCTED"]`
+  - Weekly Meeting Conducted Trend bar click -> `POST /api/v1/meetings/dashboard/weekly-meetings/prospects?page=0&size=20`
 
 > **Filter-to-Drilldown Parity:** Whenever the user applies a global `keyword`, `meetingModes`, `smEmployeeId`/`smEmployeeIds`, or `smTlEmployeeId`/`smTlEmployeeIds` filter on `/summary`, pass those **exact same filters** into the drill-down `POST` body so `totalElements` matches the displayed card count.
 
@@ -1065,16 +1355,20 @@ export type ProspectBucket =
   | "ALL"
   | "PENDING"
   | "OVERDUE"
+  | "TODAYS_TASK"
+  | "FUTURE_7_DAYS"
   | "NOT_MET_30D"
   | "ONCE_MET_30D"
   | "TWICE_OR_MORE_MET_30D"
-  | "FOUR_PLUS_MEETINGS";
+  | "FOUR_PLUS_MEETINGS"
+  | "MIN_COMPLETED_MEETINGS";
 
-// 1. Prospect Drilldown (cards: Total, Pending, Overdue, Not Met, Once Met, Twice+, 4+)
+// 1. Prospect Drilldown (cards: Total, Pending, Overdue, Future 7 Days, Not Met, Once Met, Twice+, 4+, 1st-10th Bars)
 export function fetchProspectDrilldown(
   token: string,
   params: {
     bucket: ProspectBucket;
+    minCompletedMeetings?: number; // required 1..10 for MIN_COMPLETED_MEETINGS
     page?: number;
     size?: number;
     sort?: string; // e.g. "lastUpdatedDate,asc"
@@ -1159,6 +1453,55 @@ export function fetchCompletedMeetingDrilldown(
     },
     query
   );
+}
+
+// 4. Unified Task Drilldown matching pendingTask & todaysTask cards
+export function fetchPendingTaskDrilldown(
+  token: string,
+  params: {
+    taskScope: "PENDING" | "TODAY";
+    taskType?: "LEAD_TASK" | "FOLLOW_UP_MEETING" | "MEETING_TASK";
+    page?: number;
+    size?: number;
+    sort?: string;
+    keyword?: string;
+    meetingModes?: ("PHYSICAL" | "ONLINE" | "PHONE")[];
+    smEmployeeId?: number;
+    smTlEmployeeId?: number;
+  }
+) {
+  const query = new URLSearchParams({
+    page: String(params.page ?? 0),
+    size: String(params.size ?? 20),
+  });
+  if (params.sort) query.set("sort", params.sort);
+  const { page, size, sort, ...body } = params;
+  return postDashboard<any>("/pending-tasks", token, { smOnly: true, ...body }, query);
+}
+
+// 5. Weekly Meeting Conducted Unique-Prospect Drilldown
+export function fetchWeeklyMeetingProspectDrilldown(
+  token: string,
+  params: {
+    weekStart?: string; // from WeeklyTrendPoint.weekStart
+    fromDate?: string;
+    toDate?: string;
+    page?: number;
+    size?: number;
+    sort?: string;
+    keyword?: string;
+    meetingModes?: ("PHYSICAL" | "ONLINE" | "PHONE")[];
+    smEmployeeId?: number;
+    smTlEmployeeId?: number;
+  }
+) {
+  const query = new URLSearchParams({
+    page: String(params.page ?? 0),
+    size: String(params.size ?? 20),
+  });
+  if (params.sort) query.set("sort", params.sort);
+  const { page, size, sort, ...body } = params;
+  return postDashboard<any>("/weekly-meetings/prospects", token, { smOnly: true, ...body }, query);
 }
 ```
 

@@ -36,4 +36,9 @@ public class ConversionDashboardItemResponse {
     private Long assignedSalesPersonId;
     private String assignedEmployeeCode;
     private String assignedEmployeeName;
+
+    private Long clientId;
+    private String clientCode;
+    private String lastRemarks;
+    private long completedMeetingsCount;
 }

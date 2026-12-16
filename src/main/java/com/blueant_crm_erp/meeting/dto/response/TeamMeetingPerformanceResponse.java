@@ -37,6 +37,8 @@ public class TeamMeetingPerformanceResponse {
     private long pendingLeads;
     private long overdueLeads;
     private long pendingTask;
+    private long todaysTask;
+    private long future7DaysTask;
     private long completedMeetingsToday;
     private long completedMeetingsThisWeek;
     private long completedMeetingsThisMonth;

@@ -5,16 +5,22 @@ import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingAggregateProjec
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingPeriodProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeProspectAggregateProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeSalesScopeAggregateProjection;
+import com.blueant_crm_erp.meeting.dto.projection.WeeklyCountProjection;
 import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
+import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -68,6 +74,45 @@ public interface MeetingDashboardRepositoryCustom {
     Page<ConversionDashboardItemResponse> findDashboardConversions(
             Set<Long> scopedEmployeeIds,
             ConversionDashboardDrilldownRequest request,
+            Pageable pageable
+    );
+
+    List<WeeklyCountProjection> aggregateWeeklyConversions(
+            Set<Long> scopedEmployeeIds,
+            LocalDate startDate,
+            LocalDate today,
+            String keyword
+    );
+
+    List<WeeklyCountProjection> aggregateWeeklyConductedProspects(
+            Set<Long> scopedEmployeeIds,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword
+    );
+
+    Map<String, List<WeeklyCountProjection>> aggregateWeeklyTrends(
+            Set<Long> teamSmIds,
+            Long callerUserId,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword
+    );
+
+    Page<PendingTaskItemResponse> findDashboardPendingTasks(
+            Set<Long> scopedEmployeeIds,
+            PendingTaskDrilldownRequest request,
+            LocalDate today,
+            Pageable pageable
+    );
+
+    Page<WeeklyMeetingProspectItemResponse> findWeeklyConductedProspects(
+            Set<Long> scopedEmployeeIds,
+            WeeklyMeetingProspectDrilldownRequest request,
+            LocalDate fromDate,
+            LocalDate toDate,
             Pageable pageable
     );
 }

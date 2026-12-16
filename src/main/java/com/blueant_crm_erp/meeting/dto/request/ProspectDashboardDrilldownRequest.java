@@ -1,6 +1,8 @@
 package com.blueant_crm_erp.meeting.dto.request;
 
 import com.blueant_crm_erp.meeting.enums.MeetingMode;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -29,8 +31,18 @@ public class ProspectDashboardDrilldownRequest {
         NOT_MET_30D,
         ONCE_MET_30D,
         TWICE_OR_MORE_MET_30D,
-        FOUR_PLUS_MEETINGS
+        FOUR_PLUS_MEETINGS,
+        TODAYS_TASK,
+        FUTURE_7_DAYS,
+        MIN_COMPLETED_MEETINGS
     }
+
+    /**
+     * Optional cumulative threshold (1..10) applied when bucket = MIN_COMPLETED_MEETINGS.
+     */
+    @Min(value = 1, message = "Minimum completed meetings threshold must be at least 1.")
+    @Max(value = 10, message = "Minimum completed meetings threshold cannot exceed 10.")
+    private Integer minCompletedMeetings;
 
     @Size(max = 100, message = "Search keyword cannot exceed 100 characters.")
     private String keyword;

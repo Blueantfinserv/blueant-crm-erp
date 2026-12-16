@@ -9,17 +9,27 @@ import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingAggregateProjec
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingPeriodProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeProspectAggregateProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeSalesScopeAggregateProjection;
+import com.blueant_crm_erp.meeting.dto.projection.WeeklyCountProjection;
 import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
+import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest.TaskScope;
+import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest.TaskType;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest.ProspectBucket;
+import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.entity.MeetingVerification;
+import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
+import com.blueant_crm_erp.meeting.enums.MeetingType;
 import com.blueant_crm_erp.meeting.specification.MeetingSearchSpecification;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardCriteria;
+import com.blueant_crm_erp.meeting.specification.SalesDashboardDateUtil;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
 import com.blueant_crm_erp.util.date.DateTimeUtil;
 import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
@@ -40,12 +50,16 @@ import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
 
 import java.sql.Date;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -59,6 +73,7 @@ import java.util.Set;
 public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRepositoryCustom {
 
     private static final String ASSIGNMENT_DATE_EXPR = "COALESCE(l.assignment_date, DATE(l.assigned_at))";
+    private static final String LEAD_TODAY_DUE_EXPR = "COALESCE(DATE(l.next_plan_date), " + ASSIGNMENT_DATE_EXPR + ")";
     private static final String LAST_UPDATED_EXPR =
             "CASE WHEN COALESCE(mt.has_active_task, 0) = 1 " +
             "THEN COALESCE(mt.last_verified_date, " + ASSIGNMENT_DATE_EXPR + ") " +
@@ -162,7 +177,19 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "COALESCE(SUM(t.c_1), 0), " +
                 "COALESCE(SUM(t.c_2), 0), " +
                 "COALESCE(SUM(t.c_3), 0), " +
-                "COALESCE(SUM(t.pending_task), 0) " +
+                "COALESCE(SUM(t.pending_task), 0), " +
+                "COALESCE(SUM(t.todays_task), 0), " +
+                "COALESCE(SUM(t.future_7d_task), 0), " +
+                "COALESCE(SUM(t.cum_1), 0), " +
+                "COALESCE(SUM(t.cum_2), 0), " +
+                "COALESCE(SUM(t.cum_3), 0), " +
+                "COALESCE(SUM(t.cum_4), 0), " +
+                "COALESCE(SUM(t.cum_5), 0), " +
+                "COALESCE(SUM(t.cum_6), 0), " +
+                "COALESCE(SUM(t.cum_7), 0), " +
+                "COALESCE(SUM(t.cum_8), 0), " +
+                "COALESCE(SUM(t.cum_9), 0), " +
+                "COALESCE(SUM(t.cum_10), 0) " +
                 "FROM (" +
                 prospectBranch + " UNION ALL " + meetingBranch + " UNION ALL " + conversionBranch +
                 ") t GROUP BY t.emp_id";
@@ -198,7 +225,19 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     toLong(row[20]),
                     toLong(row[21]),
                     toLong(row[22]),
-                    toLong(row[23])
+                    toLong(row[23]),
+                    toLong(row[24]),
+                    toLong(row[25]),
+                    toLong(row[26]),
+                    toLong(row[27]),
+                    toLong(row[28]),
+                    toLong(row[29]),
+                    toLong(row[30]),
+                    toLong(row[31]),
+                    toLong(row[32]),
+                    toLong(row[33]),
+                    toLong(row[34]),
+                    toLong(row[35])
             ));
         }
         return result;
@@ -230,7 +269,10 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "0 AS m_0, 0 AS m_1, 0 AS m_2, 0 AS m_3, " +
                 "0 AS c_week, 0 AS c_this_month, 0 AS c_last_month, " +
                 "0 AS c_0, 0 AS c_1, 0 AS c_2, 0 AS c_3, " +
-                "COALESCE(SUM(" + pendingTaskExpr(pendingCondition) + "), 0) AS pending_task " +
+                "COALESCE(SUM(" + pendingTaskExpr(pendingCondition) + "), 0) AS pending_task, " +
+                "COALESCE(SUM(" + todaysTaskExpr(pendingCondition) + "), 0) AS todays_task, " +
+                "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_prev_week_count, 0) = 0 THEN 1 ELSE 0 END), 0) AS future_7d_task, " +
+                cumulativeProspectColumnsSql() + " " +
                 baseFromWhere +
                 " GROUP BY l.assigned_sales_person_id";
     }
@@ -286,7 +328,9 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         sql.append("COALESCE(SUM(CASE WHEN m.meeting_date BETWEEN :m3Start AND :m3End THEN 1 ELSE 0 END), 0) AS m_3, ");
         sql.append("0 AS c_week, 0 AS c_this_month, 0 AS c_last_month, ");
         sql.append("0 AS c_0, 0 AS c_1, 0 AS c_2, 0 AS c_3, ");
-        sql.append("0 AS pending_task ");
+        sql.append("0 AS pending_task, 0 AS todays_task, 0 AS future_7d_task, ");
+        sql.append("0 AS cum_1, 0 AS cum_2, 0 AS cum_3, 0 AS cum_4, 0 AS cum_5, ");
+        sql.append("0 AS cum_6, 0 AS cum_7, 0 AS cum_8, 0 AS cum_9, 0 AS cum_10 ");
         sql.append("FROM meetings m ");
         sql.append("LEFT JOIN leads l ON l.id = m.lead_id ");
         sql.append("LEFT JOIN users sp ON sp.id = m.assigned_employee_id ");
@@ -359,7 +403,9 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "COALESCE(SUM(CASE WHEN l.converted_at >= :c1StartDt AND l.converted_at < :c1EndExclDt THEN 1 ELSE 0 END), 0) AS c_1, " +
                 "COALESCE(SUM(CASE WHEN l.converted_at >= :c2StartDt AND l.converted_at < :c2EndExclDt THEN 1 ELSE 0 END), 0) AS c_2, " +
                 "COALESCE(SUM(CASE WHEN l.converted_at >= :c3StartDt AND l.converted_at < :c3EndExclDt THEN 1 ELSE 0 END), 0) AS c_3, " +
-                "0 AS pending_task " +
+                "0 AS pending_task, 0 AS todays_task, 0 AS future_7d_task, " +
+                "0 AS cum_1, 0 AS cum_2, 0 AS cum_3, 0 AS cum_4, 0 AS cum_5, " +
+                "0 AS cum_6, 0 AS cum_7, 0 AS cum_8, 0 AS cum_9, 0 AS cum_10 " +
                 baseFromWhere +
                 " GROUP BY l.converted_sales_person_id";
     }
@@ -392,7 +438,10 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_30d_count, 0) = 1 THEN 1 ELSE 0 END), 0) AS once_met_30d, " +
                 "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_30d_count, 0) >= 2 THEN 1 ELSE 0 END), 0) AS twice_more_30d, " +
                 "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_four_plus_count, 0) >= 4 THEN 1 ELSE 0 END), 0) AS four_plus, " +
-                "COALESCE(SUM(" + pendingTaskExpr(pendingCondition) + "), 0) AS pending_task " +
+                "COALESCE(SUM(" + pendingTaskExpr(pendingCondition) + "), 0) AS pending_task, " +
+                "COALESCE(SUM(" + todaysTaskExpr(pendingCondition) + "), 0) AS todays_task, " +
+                "COALESCE(SUM(CASE WHEN COALESCE(mt.completed_prev_week_count, 0) = 0 THEN 1 ELSE 0 END), 0) AS future_7d_task, " +
+                cumulativeProspectColumnsSql() + " " +
                 baseFromWhere +
                 " GROUP BY l.assigned_sales_person_id";
 
@@ -412,7 +461,19 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     toLong(row[5]),
                     toLong(row[6]),
                     toLong(row[7]),
-                    toLong(row[8])
+                    toLong(row[8]),
+                    toLong(row[9]),
+                    toLong(row[10]),
+                    toLong(row[11]),
+                    toLong(row[12]),
+                    toLong(row[13]),
+                    toLong(row[14]),
+                    toLong(row[15]),
+                    toLong(row[16]),
+                    toLong(row[17]),
+                    toLong(row[18]),
+                    toLong(row[19]),
+                    toLong(row[20])
             ));
         }
         return result;
@@ -610,24 +671,44 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 scopedEmployeeIds, today, fourPlusFrom, fourPlusTo, eligibleModes, req.getKeyword(), params));
 
         LocalDate cutoff15 = DateTimeUtil.overdueCutoff15Days(today);
+        if (bucket == ProspectBucket.MIN_COMPLETED_MEETINGS) {
+            Integer minMeetings = req.getMinCompletedMeetings();
+            if (minMeetings == null
+                    || minMeetings < SalesDashboardCriteria.MIN_CUMULATIVE_MEETING_THRESHOLD
+                    || minMeetings > SalesDashboardCriteria.MAX_CUMULATIVE_MEETING_THRESHOLD) {
+                throw new BadRequestException("minCompletedMeetings must be between "
+                        + SalesDashboardCriteria.MIN_CUMULATIVE_MEETING_THRESHOLD
+                        + " and " + SalesDashboardCriteria.MAX_CUMULATIVE_MEETING_THRESHOLD + ".");
+            }
+            params.put("minCompletedMeetings", minMeetings);
+        }
+        String overdueCondition = "(" + LAST_UPDATED_EXPR + " IS NOT NULL AND " + LAST_UPDATED_EXPR + " < :cutoff15)";
+        String pendingCondition = "(" + LAST_UPDATED_EXPR + " IS NULL OR " + LAST_UPDATED_EXPR + " >= :cutoff15)";
         switch (bucket) {
             case ALL -> {
                 // Base eligible predicate only
             }
             case PENDING -> {
                 params.put("cutoff15", Date.valueOf(cutoff15));
-                fromWhere.append(" AND (").append(LAST_UPDATED_EXPR).append(" IS NULL OR ")
-                        .append(LAST_UPDATED_EXPR).append(" >= :cutoff15)");
+                fromWhere.append(" AND ").append(pendingCondition);
             }
             case OVERDUE -> {
                 params.put("cutoff15", Date.valueOf(cutoff15));
-                fromWhere.append(" AND (").append(LAST_UPDATED_EXPR).append(" IS NOT NULL AND ")
-                        .append(LAST_UPDATED_EXPR).append(" < :cutoff15)");
+                fromWhere.append(" AND ").append(overdueCondition);
             }
+            case TODAYS_TASK -> {
+                params.put("cutoff15", Date.valueOf(cutoff15));
+                fromWhere.append(" AND ").append(pendingCondition)
+                        .append(" AND (COALESCE(mt.today_active_meeting_count, 0) > 0 ")
+                        .append("OR (COALESCE(mt.has_active_task, 0) = 0 AND ")
+                        .append(LEAD_TODAY_DUE_EXPR).append(" = :today))");
+            }
+            case FUTURE_7_DAYS -> fromWhere.append(" AND COALESCE(mt.completed_prev_week_count, 0) = 0");
             case NOT_MET_30D -> fromWhere.append(" AND COALESCE(mt.completed_30d_count, 0) = 0");
             case ONCE_MET_30D -> fromWhere.append(" AND COALESCE(mt.completed_30d_count, 0) = 1");
             case TWICE_OR_MORE_MET_30D -> fromWhere.append(" AND COALESCE(mt.completed_30d_count, 0) >= 2");
             case FOUR_PLUS_MEETINGS -> fromWhere.append(" AND COALESCE(mt.completed_four_plus_count, 0) >= 4");
+            case MIN_COMPLETED_MEETINGS -> fromWhere.append(" AND COALESCE(mt.completed_lifetime_count, 0) >= :minCompletedMeetings");
         }
 
         String countSql = "SELECT COUNT(DISTINCT l.id) " + fromWhere;
@@ -693,7 +774,725 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     .createdAt(toLocalDateTime(row[21]))
                     .build());
         }
+        enrichProspectPageDetails(content, eligibleModes);
         return new PageImpl<>(content, pageable, total);
+    }
+
+    @Override
+    public List<WeeklyCountProjection> aggregateWeeklyConversions(
+            Set<Long> scopedEmployeeIds,
+            LocalDate startDate,
+            LocalDate today,
+            String keyword) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()
+                || startDate == null || today == null || today.isBefore(startDate)) {
+            return List.of();
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        String sql = buildWeeklyConversionSql("TEAM_CONV", "convScopedIds", scopedEmployeeIds, startDate, today, keyword, params)
+                + " ORDER BY wk_start ASC";
+
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        List<WeeklyCountProjection> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            LocalDate wk = toLocalDate(row[1]);
+            if (wk != null) {
+                result.add(new WeeklyCountProjection(wk, toLong(row[2])));
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public List<WeeklyCountProjection> aggregateWeeklyConductedProspects(
+            Set<Long> scopedEmployeeIds,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()
+                || startDate == null || today == null || today.isBefore(startDate)) {
+            return List.of();
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        String sql = buildWeeklyConductedSql("TEAM_COND", "condScopedIds", scopedEmployeeIds, startDate, today, eligibleModeNames, keyword, params)
+                + " ORDER BY wk_start ASC";
+
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        List<WeeklyCountProjection> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            LocalDate wk = toLocalDate(row[1]);
+            if (wk != null) {
+                result.add(new WeeklyCountProjection(wk, toLong(row[2])));
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public Map<String, List<WeeklyCountProjection>> aggregateWeeklyTrends(
+            Set<Long> teamSmIds,
+            Long callerUserId,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword) {
+        Map<String, List<WeeklyCountProjection>> bySeries = new LinkedHashMap<>();
+        bySeries.put("TEAM_CONV", new ArrayList<>());
+        bySeries.put("TEAM_COND", new ArrayList<>());
+        bySeries.put("OWN_CONV", new ArrayList<>());
+        bySeries.put("OWN_COND", new ArrayList<>());
+
+        if (startDate == null || today == null || today.isBefore(startDate)) {
+            return bySeries;
+        }
+
+        boolean hasTeam = teamSmIds != null && !teamSmIds.isEmpty();
+        boolean hasCaller = callerUserId != null;
+        if (!hasTeam && !hasCaller) {
+            return bySeries;
+        }
+
+        Set<Long> ownIds = hasCaller ? Set.of(callerUserId) : Set.of();
+        boolean sameAsOwn = hasTeam && hasCaller && teamSmIds.equals(ownIds);
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        List<String> branches = new ArrayList<>(4);
+        if (hasTeam) {
+            branches.add(buildWeeklyConversionSql("TEAM_CONV", "teamConvIds", teamSmIds, startDate, today, keyword, params));
+            branches.add(buildWeeklyConductedSql("TEAM_COND", "teamCondIds", teamSmIds, startDate, today, eligibleModeNames, keyword, params));
+        }
+        if (hasCaller && !sameAsOwn) {
+            branches.add(buildWeeklyConversionSql("OWN_CONV", "ownConvIds", ownIds, startDate, today, keyword, params));
+            branches.add(buildWeeklyConductedSql("OWN_COND", "ownCondIds", ownIds, startDate, today, eligibleModeNames, keyword, params));
+        }
+
+        String sql = String.join(" UNION ALL ", branches) + " ORDER BY wk_start ASC";
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        for (Object[] row : rows) {
+            String series = asString(row[0]);
+            LocalDate wk = toLocalDate(row[1]);
+            if (series != null && wk != null && bySeries.containsKey(series)) {
+                bySeries.get(series).add(new WeeklyCountProjection(wk, toLong(row[2])));
+            }
+        }
+        if (sameAsOwn) {
+            bySeries.put("OWN_CONV", bySeries.get("TEAM_CONV"));
+            bySeries.put("OWN_COND", bySeries.get("TEAM_COND"));
+        }
+        return bySeries;
+    }
+
+    private String buildWeeklyConversionSql(
+            String seriesKey,
+            String scopeParamName,
+            Set<Long> scopedIds,
+            LocalDate startDate,
+            LocalDate today,
+            String keyword,
+            Map<String, Object> params) {
+        params.put("convStartAnchor", Date.valueOf(startDate));
+        params.put("convFromDt", Timestamp.valueOf(startDate.atStartOfDay()));
+        params.put("convToExclDt", Timestamp.valueOf(today.plusDays(1).atStartOfDay()));
+        params.put(scopeParamName, scopedIds);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("SELECT '").append(seriesKey).append("' AS series_kind, ");
+        sb.append("GREATEST(:convStartAnchor, DATE_SUB(DATE(l.converted_at), INTERVAL WEEKDAY(DATE(l.converted_at)) DAY)) AS wk_start, ");
+        sb.append("COUNT(DISTINCT l.id) AS cnt ");
+        sb.append("FROM leads l ");
+        sb.append("LEFT JOIN users cu ON cu.id = l.converted_sales_person_id ");
+        sb.append("WHERE l.is_deleted = 0 AND l.converted_at IS NOT NULL ");
+        sb.append("AND l.converted_sales_person_id IN (:").append(scopeParamName).append(") ");
+        sb.append("AND l.converted_at >= :convFromDt AND l.converted_at < :convToExclDt ");
+        String kw = escapeLikeBangLower(keyword);
+        if (kw != null) {
+            params.put("convKw", kw);
+            sb.append("AND (LOWER(l.lead_code) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(l.client_name) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(l.mobile_number) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(l.email, '')) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(cu.employee_code, '')) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(cu.first_name, '')) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(cu.last_name, '')) LIKE :convKw ESCAPE '!' ");
+            sb.append("  OR LOWER(TRIM(CONCAT(COALESCE(cu.first_name, ''), ' ', COALESCE(cu.last_name, '')))) LIKE :convKw ESCAPE '!') ");
+        }
+        sb.append("GROUP BY wk_start");
+        return sb.toString();
+    }
+
+    private String buildWeeklyConductedSql(
+            String seriesKey,
+            String scopeParamName,
+            Set<Long> scopedIds,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword,
+            Map<String, Object> params) {
+        params.put("condStartDate", Date.valueOf(startDate));
+        params.put("condEndDate", Date.valueOf(today));
+        params.put("condModes", effectiveModes(eligibleModeNames));
+        params.put(scopeParamName, scopedIds);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("SELECT '").append(seriesKey).append("' AS series_kind, ");
+        sb.append("GREATEST(:condStartDate, DATE_SUB(m.meeting_date, INTERVAL WEEKDAY(m.meeting_date) DAY)) AS wk_start, ");
+        sb.append("COUNT(DISTINCT m.lead_id) AS cnt ");
+        sb.append("FROM meetings m ");
+        sb.append("INNER JOIN leads l ON l.id = m.lead_id ");
+        sb.append("LEFT JOIN users sp ON sp.id = m.assigned_employee_id ");
+        sb.append("WHERE m.is_deleted = 0 AND m.status = 'ACTIVE' AND l.is_deleted = 0 ");
+        sb.append("AND m.assigned_employee_id IN (:").append(scopeParamName).append(") ");
+        sb.append("AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' ");
+        sb.append("AND m.meeting_mode IN (:condModes) ");
+        sb.append("AND m.meeting_date >= :condStartDate AND m.meeting_date <= :condEndDate ");
+        String kw = escapeLikeBangLower(keyword);
+        if (kw != null) {
+            params.put("condKw", kw);
+            sb.append("AND (LOWER(m.meeting_code) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(l.client_name, '')) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(l.lead_code, '')) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(l.mobile_number, '')) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(sp.employee_code, '')) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(sp.first_name, '')) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(COALESCE(sp.last_name, '')) LIKE :condKw ESCAPE '!' ");
+            sb.append("  OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :condKw ESCAPE '!') ");
+        }
+        sb.append("GROUP BY wk_start");
+        return sb.toString();
+    }
+
+    @Override
+    public Page<PendingTaskItemResponse> findDashboardPendingTasks(
+            Set<Long> scopedEmployeeIds,
+            PendingTaskDrilldownRequest request,
+            LocalDate today,
+            Pageable pageable) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+
+        PendingTaskDrilldownRequest req = request != null ? request : new PendingTaskDrilldownRequest();
+        TaskScope taskScope = req.getTaskScope() != null ? req.getTaskScope() : TaskScope.PENDING;
+        TaskType taskTypeFilter = req.getTaskType();
+        List<String> eligibleModes = SalesDashboardCriteria.resolveEligibleModeNames(req.getMeetingModes());
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        String baseProspectFromWhere = buildProspectFromAndWhere(
+                scopedEmployeeIds, today, null, null, eligibleModes, req.getKeyword(), params);
+
+        LocalDate cutoff15 = DateTimeUtil.overdueCutoff15Days(today);
+        params.put("cutoff15", Date.valueOf(cutoff15));
+        String pendingCondition = "(" + LAST_UPDATED_EXPR + " IS NULL OR " + LAST_UPDATED_EXPR + " >= :cutoff15)";
+
+        String leadDueExpr = taskScope == TaskScope.TODAY ? LEAD_TODAY_DUE_EXPR : ASSIGNMENT_DATE_EXPR;
+        String leadBranchCondition = taskScope == TaskScope.TODAY
+                ? " AND COALESCE(mt.has_active_task, 0) = 0 AND " + LEAD_TODAY_DUE_EXPR + " = :today"
+                : " AND COALESCE(mt.active_followup_count, 0) = 0";
+
+        String leadBranchSql =
+                "SELECT 'LEAD_TASK' AS task_type, " +
+                "l.id AS lead_id, l.lead_code, l.unique_lead_id, l.client_name, l.mobile_number, l.email, l.location, " +
+                "l.lead_status, l.lead_stage, l.priority, " +
+                "sp.id AS sp_id, sp.employee_code AS sp_code, " +
+                "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS sp_name, " +
+                "NULL AS meeting_id, NULL AS meeting_code, NULL AS meeting_title, " +
+                "NULL AS meeting_number, NULL AS meeting_type, NULL AS meeting_mode, " +
+                "NULL AS meeting_status, NULL AS meeting_date, NULL AS meeting_time, " +
+                "DATE(l.next_plan_date) AS m_next_followup_date, " +
+                "COALESCE(NULLIF(TRIM(l.meeting_remarks), ''), NULLIF(TRIM(l.remarks), '')) AS item_remarks, " +
+                leadDueExpr + " AS due_date, " +
+                ASSIGNMENT_DATE_EXPR + " AS assignment_date, l.assigned_at, " +
+                LAST_UPDATED_EXPR + " AS last_updated_date " +
+                baseProspectFromWhere + " AND " + pendingCondition + leadBranchCondition;
+
+        String meetingBranchSql = buildPendingTaskMeetingBranchSql(
+                baseProspectFromWhere, taskScope, taskTypeFilter, pendingCondition);
+
+        String unionSql;
+        if (taskTypeFilter == TaskType.LEAD_TASK) {
+            unionSql = leadBranchSql;
+        } else if (taskTypeFilter == TaskType.FOLLOW_UP_MEETING || taskTypeFilter == TaskType.MEETING_TASK) {
+            unionSql = meetingBranchSql;
+        } else {
+            unionSql = leadBranchSql + " UNION ALL " + meetingBranchSql;
+        }
+
+        String countSql = "SELECT COUNT(*) FROM (" + unionSql + ") tasks_cnt";
+        Query countQuery = entityManager.createNativeQuery(countSql);
+        bindParameters(countQuery, params);
+        long total = toLong(countQuery.getSingleResult());
+        if (total == 0L) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+
+        String orderBy = buildPendingTaskOrderBy(pageable.getSort());
+        String dataSql = "SELECT task_type, lead_id, lead_code, unique_lead_id, client_name, mobile_number, email, location, " +
+                "lead_status, lead_stage, priority, sp_id, sp_code, sp_name, " +
+                "meeting_id, meeting_code, meeting_title, meeting_number, meeting_type, meeting_mode, meeting_status, " +
+                "meeting_date, meeting_time, m_next_followup_date, item_remarks, due_date, " +
+                "assignment_date, assigned_at, last_updated_date " +
+                "FROM (" + unionSql + ") tasks " + orderBy;
+
+        Query dataQuery = entityManager.createNativeQuery(dataSql);
+        bindParameters(dataQuery, params);
+        dataQuery.setFirstResult((int) pageable.getOffset());
+        dataQuery.setMaxResults(pageable.getPageSize());
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = dataQuery.getResultList();
+        List<PendingTaskItemResponse> content = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            content.add(PendingTaskItemResponse.builder()
+                    .taskType(asString(row[0]))
+                    .leadId(toNullableLong(row[1]))
+                    .leadCode(asString(row[2]))
+                    .uniqueLeadId(asString(row[3]))
+                    .clientName(asString(row[4]))
+                    .mobileNumber(asString(row[5]))
+                    .email(asString(row[6]))
+                    .location(asString(row[7]))
+                    .leadStatus(parseEnum(LeadStatus.class, row[8]))
+                    .leadStage(parseEnum(LeadStage.class, row[9]))
+                    .priority(parseEnum(LeadPriority.class, row[10]))
+                    .assignedSalesPersonId(toNullableLong(row[11]))
+                    .assignedEmployeeCode(asString(row[12]))
+                    .assignedEmployeeName(normalizeBlankToNull(asString(row[13])))
+                    .meetingId(toNullableLong(row[14]))
+                    .meetingCode(asString(row[15]))
+                    .meetingTitle(asString(row[16]))
+                    .meetingNumber(toNullableInteger(row[17]))
+                    .meetingType(parseEnum(MeetingType.class, row[18]))
+                    .meetingMode(parseEnum(MeetingMode.class, row[19]))
+                    .meetingStatus(parseEnum(MeetingStatus.class, row[20]))
+                    .meetingDate(toLocalDate(row[21]))
+                    .meetingTime(toLocalTime(row[22]))
+                    .nextFollowupDate(toLocalDate(row[23]))
+                    .lastRemarks(asString(row[24]))
+                    .dueDate(toLocalDate(row[25]))
+                    .assignmentDate(toLocalDate(row[26]))
+                    .assignedAt(toLocalDateTime(row[27]))
+                    .lastUpdatedDate(toLocalDate(row[28]))
+                    .build());
+        }
+        enrichPendingTaskPageDetails(content, eligibleModes);
+        return new PageImpl<>(content, pageable, total);
+    }
+
+    @Override
+    public Page<WeeklyMeetingProspectItemResponse> findWeeklyConductedProspects(
+            Set<Long> scopedEmployeeIds,
+            WeeklyMeetingProspectDrilldownRequest request,
+            LocalDate fromDate,
+            LocalDate toDate,
+            Pageable pageable) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()
+                || fromDate == null || toDate == null || toDate.isBefore(fromDate)) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+
+        WeeklyMeetingProspectDrilldownRequest req = request != null ? request : new WeeklyMeetingProspectDrilldownRequest();
+        List<String> eligibleModes = SalesDashboardCriteria.resolveEligibleModeNames(req.getMeetingModes());
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        String fromWhere = buildWeeklyConductedFromAndWhere(
+                scopedEmployeeIds, fromDate, toDate, eligibleModes, req.getKeyword(), params);
+
+        String countSql = "SELECT COUNT(DISTINCT m.lead_id) " + fromWhere;
+        Query countQuery = entityManager.createNativeQuery(countSql);
+        bindParameters(countQuery, params);
+        long total = toLong(countQuery.getSingleResult());
+        if (total == 0L) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+
+        String orderBy = buildWeeklyMeetingProspectOrderBy(pageable.getSort());
+        String dataSql = "SELECT lead_id, lead_code, unique_lead_id, client_name, mobile_number, email, location, " +
+                "lead_status, lead_stage, priority, assigned_emp_id, assigned_emp_code, assigned_emp_name, " +
+                "meeting_id, meeting_code, meeting_title, meeting_number, meeting_type, meeting_mode, meeting_status, " +
+                "meeting_date, meeting_time, next_followup_date, last_remarks, week_meetings_count " +
+                "FROM (" +
+                "  SELECT l.id AS lead_id, l.lead_code, l.unique_lead_id, l.client_name, l.mobile_number, l.email, l.location, " +
+                "  l.lead_status, l.lead_stage, l.priority, " +
+                "  sp.id AS assigned_emp_id, sp.employee_code AS assigned_emp_code, " +
+                "  TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS assigned_emp_name, " +
+                "  m.id AS meeting_id, m.meeting_code, m.meeting_title, m.meeting_sequence AS meeting_number, " +
+                "  m.meeting_type, m.meeting_mode, m.meeting_status, " +
+                "  m.meeting_date, m.meeting_time, DATE(m.next_meeting_date) AS next_followup_date, " +
+                "  COALESCE(NULLIF(TRIM(m.remarks), ''), NULLIF(TRIM(l.meeting_remarks), ''), NULLIF(TRIM(l.remarks), '')) AS last_remarks, " +
+                "  ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY m.meeting_date DESC, m.id DESC) AS rn, " +
+                "  COUNT(*) OVER (PARTITION BY m.lead_id) AS week_meetings_count " +
+                fromWhere +
+                ") ranked WHERE ranked.rn = 1 " + orderBy;
+
+        Query dataQuery = entityManager.createNativeQuery(dataSql);
+        bindParameters(dataQuery, params);
+        dataQuery.setFirstResult((int) pageable.getOffset());
+        dataQuery.setMaxResults(pageable.getPageSize());
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = dataQuery.getResultList();
+        List<WeeklyMeetingProspectItemResponse> content = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            content.add(WeeklyMeetingProspectItemResponse.builder()
+                    .leadId(toNullableLong(row[0]))
+                    .leadCode(asString(row[1]))
+                    .uniqueLeadId(asString(row[2]))
+                    .clientName(asString(row[3]))
+                    .mobileNumber(asString(row[4]))
+                    .email(asString(row[5]))
+                    .location(asString(row[6]))
+                    .leadStatus(parseEnum(LeadStatus.class, row[7]))
+                    .leadStage(parseEnum(LeadStage.class, row[8]))
+                    .priority(parseEnum(LeadPriority.class, row[9]))
+                    .assignedSalesPersonId(toNullableLong(row[10]))
+                    .assignedEmployeeCode(asString(row[11]))
+                    .assignedEmployeeName(normalizeBlankToNull(asString(row[12])))
+                    .meetingId(toNullableLong(row[13]))
+                    .meetingCode(asString(row[14]))
+                    .meetingTitle(asString(row[15]))
+                    .meetingNumber(toNullableInteger(row[16]))
+                    .meetingType(parseEnum(MeetingType.class, row[17]))
+                    .meetingMode(parseEnum(MeetingMode.class, row[18]))
+                    .meetingStatus(parseEnum(MeetingStatus.class, row[19]))
+                    .meetingDate(toLocalDate(row[20]))
+                    .meetingTime(toLocalTime(row[21]))
+                    .nextFollowupDate(toLocalDate(row[22]))
+                    .lastRemarks(asString(row[23]))
+                    .weekMeetingsCount(toLong(row[24]))
+                    .build());
+        }
+        enrichWeeklyMeetingProspectCounts(content, eligibleModes);
+        return new PageImpl<>(content, pageable, total);
+    }
+
+    private String buildPendingTaskMeetingBranchSql(
+            String prospectBase,
+            TaskScope taskScope,
+            TaskType taskTypeFilter,
+            String pendingCondition) {
+        int whereIdx = prospectBase.lastIndexOf("WHERE l.assigned_sales_person_id");
+        String joins = prospectBase.substring(0, whereIdx);
+        String whereClause = prospectBase.substring(whereIdx);
+
+        String meetingTypePredicate = taskScope == TaskScope.PENDING
+                ? " AND m2.meeting_type = 'FOLLOW_UP'"
+                : (taskTypeFilter == TaskType.FOLLOW_UP_MEETING ? " AND m2.meeting_type = 'FOLLOW_UP'" : "");
+        String meetingDatePredicate = taskScope == TaskScope.TODAY
+                ? " AND m2.meeting_date = :today"
+                : "";
+
+        return "SELECT CASE WHEN m2.meeting_type = 'FOLLOW_UP' THEN 'FOLLOW_UP_MEETING' ELSE 'MEETING_TASK' END AS task_type, " +
+                "l.id AS lead_id, l.lead_code, l.unique_lead_id, l.client_name, l.mobile_number, l.email, l.location, " +
+                "l.lead_status, l.lead_stage, l.priority, " +
+                "sp.id AS sp_id, sp.employee_code AS sp_code, " +
+                "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS sp_name, " +
+                "m2.id AS meeting_id, m2.meeting_code, m2.meeting_title, " +
+                "m2.meeting_sequence AS meeting_number, m2.meeting_type, m2.meeting_mode, " +
+                "m2.meeting_status, m2.meeting_date, m2.meeting_time, " +
+                "DATE(m2.next_meeting_date) AS m_next_followup_date, " +
+                "NULLIF(TRIM(m2.remarks), '') AS item_remarks, " +
+                "m2.meeting_date AS due_date, " +
+                ASSIGNMENT_DATE_EXPR + " AS assignment_date, l.assigned_at, " +
+                LAST_UPDATED_EXPR + " AS last_updated_date " +
+                joins +
+                "INNER JOIN meetings m2 ON m2.lead_id = l.id AND m2.is_deleted = 0 AND m2.status = 'ACTIVE' " +
+                "AND m2.meeting_status IN ('SCHEDULED', 'RESCHEDULED') " +
+                "AND m2.meeting_mode IN (:eligibleModes)" +
+                meetingTypePredicate +
+                meetingDatePredicate + " " +
+                whereClause +
+                " AND " + pendingCondition;
+    }
+
+    private String buildWeeklyConductedFromAndWhere(
+            Set<Long> scopedEmployeeIds,
+            LocalDate fromDate,
+            LocalDate toDate,
+            List<String> eligibleModeNames,
+            String keyword,
+            Map<String, Object> params) {
+        params.put("scopedIds", scopedEmployeeIds);
+        params.put("eligibleModes", effectiveModes(eligibleModeNames));
+        params.put("wStartDate", Date.valueOf(fromDate));
+        params.put("wEndDate", Date.valueOf(toDate));
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("FROM meetings m ");
+        sb.append("INNER JOIN leads l ON l.id = m.lead_id ");
+        sb.append("LEFT JOIN users sp ON sp.id = m.assigned_employee_id ");
+        sb.append("WHERE m.is_deleted = 0 AND m.status = 'ACTIVE' ");
+        sb.append("AND l.is_deleted = 0 ");
+        sb.append("AND m.assigned_employee_id IN (:scopedIds) ");
+        sb.append("AND m.meeting_status = 'COMPLETED' ");
+        sb.append("AND m.meeting_conducted = 'CONDUCTED' ");
+        sb.append("AND m.meeting_mode IN (:eligibleModes) ");
+        sb.append("AND m.meeting_date >= :wStartDate AND m.meeting_date <= :wEndDate ");
+
+        String kw = escapeLikeBangLower(keyword);
+        if (kw != null) {
+            params.put("kw", kw);
+            sb.append("AND (LOWER(m.meeting_code) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(COALESCE(l.client_name, '')) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(COALESCE(l.lead_code, '')) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(COALESCE(l.mobile_number, '')) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(COALESCE(sp.employee_code, '')) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(COALESCE(sp.first_name, '')) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(COALESCE(sp.last_name, '')) LIKE :kw ESCAPE '!' ");
+            sb.append("OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :kw ESCAPE '!') ");
+        }
+        return sb.toString();
+    }
+
+    private void enrichProspectPageDetails(
+            List<ProspectDashboardItemResponse> content,
+            List<String> eligibleModes) {
+        if (content == null || content.isEmpty()) {
+            return;
+        }
+        Set<Long> leadIds = new LinkedHashSet<>();
+        for (ProspectDashboardItemResponse item : content) {
+            if (item.getLeadId() != null) {
+                leadIds.add(item.getLeadId());
+            }
+        }
+        if (leadIds.isEmpty()) {
+            return;
+        }
+
+        String sql = "SELECT l.id, " +
+                "last_completed.last_meeting_date, " +
+                "COALESCE(active_m.active_remarks, last_completed.completed_remarks, NULLIF(TRIM(l.meeting_remarks), ''), NULLIF(TRIM(l.remarks), '')) AS last_remarks, " +
+                "COALESCE(DATE(active_m.next_meeting_date), DATE(last_completed.next_meeting_date), DATE(l.next_plan_date)) AS next_followup_date, " +
+                "COALESCE(active_m.meeting_date, DATE(l.next_plan_date), " + ASSIGNMENT_DATE_EXPR + ") AS due_date, " +
+                "active_m.meeting_id, active_m.meeting_code, active_m.meeting_title, active_m.meeting_sequence, active_m.meeting_status " +
+                "FROM leads l " +
+                "LEFT JOIN (" +
+                "  SELECT m.lead_id, m.id AS meeting_id, m.meeting_code, m.meeting_title, m.meeting_sequence, m.meeting_status, " +
+                "    m.meeting_date, m.next_meeting_date, NULLIF(TRIM(m.remarks), '') AS active_remarks, " +
+                "    ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY m.meeting_date ASC, m.id DESC) AS rn " +
+                "  FROM meetings m " +
+                "  WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "    AND m.meeting_status IN ('SCHEDULED', 'RESCHEDULED')" +
+                ") active_m ON active_m.lead_id = l.id AND active_m.rn = 1 " +
+                "LEFT JOIN (" +
+                "  SELECT m.lead_id, m.meeting_date AS last_meeting_date, m.next_meeting_date, " +
+                "    NULLIF(TRIM(m.remarks), '') AS completed_remarks, " +
+                "    ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY m.meeting_date DESC, m.id DESC) AS rn " +
+                "  FROM meetings m " +
+                "  WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "    AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' " +
+                "    AND m.meeting_mode IN (:eligibleModes)" +
+                ") last_completed ON last_completed.lead_id = l.id AND last_completed.rn = 1 " +
+                "WHERE l.id IN (:leadIds)";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("leadIds", leadIds);
+        query.setParameter("eligibleModes", effectiveModes(eligibleModes));
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        Map<Long, Object[]> byLeadId = new HashMap<>(rows.size());
+        for (Object[] row : rows) {
+            Long id = toNullableLong(row[0]);
+            if (id != null) {
+                byLeadId.put(id, row);
+            }
+        }
+        for (ProspectDashboardItemResponse item : content) {
+            Object[] row = byLeadId.get(item.getLeadId());
+            if (row != null) {
+                item.setLastMeetingDate(toLocalDate(row[1]));
+                item.setLastRemarks(asString(row[2]));
+                item.setNextFollowupDate(toLocalDate(row[3]));
+                item.setDueDate(toLocalDate(row[4]));
+                item.setActiveMeetingId(toNullableLong(row[5]));
+                item.setActiveMeetingCode(asString(row[6]));
+                item.setActiveMeetingTitle(asString(row[7]));
+                item.setActiveMeetingNumber(toNullableInteger(row[8]));
+                item.setActiveMeetingStatus(parseEnum(MeetingStatus.class, row[9]));
+            }
+        }
+    }
+
+    private void enrichConversionPageDetails(List<ConversionDashboardItemResponse> content) {
+        if (content == null || content.isEmpty()) {
+            return;
+        }
+        Set<Long> leadIds = new LinkedHashSet<>();
+        for (ConversionDashboardItemResponse item : content) {
+            if (item.getLeadId() != null) {
+                leadIds.add(item.getLeadId());
+            }
+        }
+        if (leadIds.isEmpty()) {
+            return;
+        }
+
+        String sql = "SELECT l.id, c.id AS client_id, c.client_code, " +
+                "COALESCE(last_m.meeting_remarks, NULLIF(TRIM(l.meeting_remarks), ''), NULLIF(TRIM(l.remarks), '')) AS last_remarks, " +
+                "COALESCE(cnt_m.completed_cnt, 0) AS completed_cnt " +
+                "FROM leads l " +
+                "LEFT JOIN clients c ON c.lead_id = l.id AND c.is_deleted = 0 " +
+                "LEFT JOIN (" +
+                "  SELECT m.lead_id, COUNT(*) AS completed_cnt " +
+                "  FROM meetings m " +
+                "  WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "    AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' " +
+                "    AND m.meeting_mode IN (:eligibleModes) " +
+                "  GROUP BY m.lead_id" +
+                ") cnt_m ON cnt_m.lead_id = l.id " +
+                "LEFT JOIN (" +
+                "  SELECT m.lead_id, NULLIF(TRIM(m.remarks), '') AS meeting_remarks, " +
+                "    ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY m.meeting_date DESC, m.id DESC) AS rn " +
+                "  FROM meetings m " +
+                "  WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "    AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED'" +
+                ") last_m ON last_m.lead_id = l.id AND last_m.rn = 1 " +
+                "WHERE l.id IN (:leadIds)";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("leadIds", leadIds);
+        query.setParameter("eligibleModes", SalesDashboardCriteria.ELIGIBLE_MEETING_MODE_NAMES);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        Map<Long, Object[]> byLeadId = new HashMap<>(rows.size());
+        for (Object[] row : rows) {
+            Long id = toNullableLong(row[0]);
+            if (id != null) {
+                byLeadId.put(id, row);
+            }
+        }
+        for (ConversionDashboardItemResponse item : content) {
+            Object[] row = byLeadId.get(item.getLeadId());
+            if (row != null) {
+                item.setClientId(toNullableLong(row[1]));
+                item.setClientCode(asString(row[2]));
+                item.setLastRemarks(asString(row[3]));
+                item.setCompletedMeetingsCount(toLong(row[4]));
+            }
+        }
+    }
+
+    private void enrichPendingTaskPageDetails(
+            List<PendingTaskItemResponse> content,
+            List<String> eligibleModes) {
+        if (content == null || content.isEmpty()) {
+            return;
+        }
+        Set<Long> leadIds = new LinkedHashSet<>();
+        for (PendingTaskItemResponse item : content) {
+            if (item.getLeadId() != null) {
+                leadIds.add(item.getLeadId());
+            }
+        }
+        if (leadIds.isEmpty()) {
+            return;
+        }
+
+        String sql = "SELECT l.id, agg_completed.last_meeting_date, last_completed.completed_remarks, " +
+                "COALESCE(DATE(last_completed.next_meeting_date), DATE(l.next_plan_date)) AS next_followup_date, " +
+                "COALESCE(agg_completed.completed_cnt, 0) AS completed_cnt " +
+                "FROM leads l " +
+                "LEFT JOIN (" +
+                "  SELECT m.lead_id, MAX(m.meeting_date) AS last_meeting_date, COUNT(*) AS completed_cnt " +
+                "  FROM meetings m " +
+                "  WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "    AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' " +
+                "    AND m.meeting_mode IN (:eligibleModes) " +
+                "  GROUP BY m.lead_id" +
+                ") agg_completed ON agg_completed.lead_id = l.id " +
+                "LEFT JOIN (" +
+                "  SELECT m.lead_id, m.next_meeting_date, NULLIF(TRIM(m.remarks), '') AS completed_remarks, " +
+                "    ROW_NUMBER() OVER (PARTITION BY m.lead_id ORDER BY m.meeting_date DESC, m.id DESC) AS rn " +
+                "  FROM meetings m " +
+                "  WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "    AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' " +
+                "    AND m.meeting_mode IN (:eligibleModes)" +
+                ") last_completed ON last_completed.lead_id = l.id AND last_completed.rn = 1 " +
+                "WHERE l.id IN (:leadIds)";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("leadIds", leadIds);
+        query.setParameter("eligibleModes", effectiveModes(eligibleModes));
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        Map<Long, Object[]> byLeadId = new HashMap<>(rows.size());
+        for (Object[] row : rows) {
+            Long id = toNullableLong(row[0]);
+            if (id != null) {
+                byLeadId.put(id, row);
+            }
+        }
+        for (PendingTaskItemResponse item : content) {
+            Object[] row = byLeadId.get(item.getLeadId());
+            if (row != null) {
+                item.setLastMeetingDate(toLocalDate(row[1]));
+                if (!StringUtils.hasText(item.getLastRemarks())) {
+                    item.setLastRemarks(normalizeBlankToNull(asString(row[2])));
+                }
+                if (item.getNextFollowupDate() == null) {
+                    item.setNextFollowupDate(toLocalDate(row[3]));
+                }
+                item.setCompletedMeetingsCount(toLong(row[4]));
+            }
+        }
+    }
+
+    private void enrichWeeklyMeetingProspectCounts(
+            List<WeeklyMeetingProspectItemResponse> content,
+            List<String> eligibleModes) {
+        if (content == null || content.isEmpty()) {
+            return;
+        }
+        Set<Long> leadIds = new LinkedHashSet<>();
+        for (WeeklyMeetingProspectItemResponse item : content) {
+            if (item.getLeadId() != null) {
+                leadIds.add(item.getLeadId());
+            }
+        }
+        if (leadIds.isEmpty()) {
+            return;
+        }
+
+        String sql = "SELECT m.lead_id, COUNT(*) " +
+                "FROM meetings m " +
+                "WHERE m.lead_id IN (:leadIds) AND m.is_deleted = 0 AND m.status = 'ACTIVE' " +
+                "  AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' " +
+                "  AND m.meeting_mode IN (:eligibleModes) " +
+                "GROUP BY m.lead_id";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("leadIds", leadIds);
+        query.setParameter("eligibleModes", effectiveModes(eligibleModes));
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        Map<Long, Long> counts = new HashMap<>(rows.size());
+        for (Object[] row : rows) {
+            Long id = toNullableLong(row[0]);
+            if (id != null) {
+                counts.put(id, toLong(row[1]));
+            }
+        }
+        for (WeeklyMeetingProspectItemResponse item : content) {
+            item.setCompletedMeetingsCount(counts.getOrDefault(item.getLeadId(), 0L));
+        }
     }
 
     @Override
@@ -754,6 +1553,7 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     .assignedEmployeeName(normalizeBlankToNull(asString(row[15])))
                     .build());
         }
+        enrichConversionPageDetails(content);
         return new PageImpl<>(content, pageable, total);
     }
 
@@ -766,6 +1566,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
             String keyword,
             Map<String, Object> params) {
         LocalDate start30 = DateTimeUtil.startOfLast30Days(today);
+        LocalDate prevWeekStart = SalesDashboardDateUtil.previousWeekMonday(today);
+        LocalDate prevWeekEnd = SalesDashboardDateUtil.previousWeekSunday(today);
 
         params.put("scopedIds", scopedEmployeeIds);
         params.put("excludedStatuses", SalesDashboardCriteria.EXCLUDED_PROSPECT_STATUS_NAMES);
@@ -773,6 +1575,8 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         params.put("eligibleModes", effectiveModes(eligibleModeNames));
         params.put("start30", Date.valueOf(start30));
         params.put("today", Date.valueOf(today));
+        params.put("prevWeekStart", Date.valueOf(prevWeekStart));
+        params.put("prevWeekEnd", Date.valueOf(prevWeekEnd));
 
         StringBuilder fourPlusRangeSql = new StringBuilder();
         if (fourPlusFromDate != null) {
@@ -794,6 +1598,10 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         sb.append("              AND m.meeting_status IN ('SCHEDULED', 'RESCHEDULED') ");
         sb.append("              AND m.meeting_mode IN (:eligibleModes) ");
         sb.append("             THEN 1 ELSE 0 END) AS active_followup_count, ");
+        sb.append("    SUM(CASE WHEN m.meeting_status IN ('SCHEDULED', 'RESCHEDULED') ");
+        sb.append("              AND m.meeting_mode IN (:eligibleModes) ");
+        sb.append("              AND m.meeting_date = :today ");
+        sb.append("             THEN 1 ELSE 0 END) AS today_active_meeting_count, ");
         sb.append("    MAX(CASE WHEN m.meeting_status IN ('COMPLETED', 'NOT_CONDUCTED') ");
         sb.append("              AND mv.id IS NOT NULL AND mv.is_deleted = 0 ");
         sb.append("              AND mv.verification_status = 'VERIFIED' AND mv.verified_at IS NOT NULL ");
@@ -802,6 +1610,13 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         sb.append("              AND m.meeting_mode IN (:eligibleModes) ");
         sb.append("              AND m.meeting_date BETWEEN :start30 AND :today ");
         sb.append("             THEN 1 ELSE 0 END) AS completed_30d_count, ");
+        sb.append("    SUM(CASE WHEN m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' ");
+        sb.append("              AND m.meeting_mode IN (:eligibleModes) ");
+        sb.append("              AND m.meeting_date BETWEEN :prevWeekStart AND :prevWeekEnd ");
+        sb.append("             THEN 1 ELSE 0 END) AS completed_prev_week_count, ");
+        sb.append("    SUM(CASE WHEN m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' ");
+        sb.append("              AND m.meeting_mode IN (:eligibleModes) ");
+        sb.append("             THEN 1 ELSE 0 END) AS completed_lifetime_count, ");
         sb.append("    SUM(CASE WHEN m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' ");
         sb.append("              AND m.meeting_mode IN (:eligibleModes) ").append(fourPlusRangeSql).append(" ");
         sb.append("             THEN 1 ELSE 0 END) AS completed_four_plus_count ");
@@ -919,6 +1734,80 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         return "ORDER BY " + String.join(", ", clauses);
     }
 
+    private String buildPendingTaskOrderBy(Sort sort) {
+        if (sort == null || sort.isUnsorted()) {
+            return "ORDER BY (tasks.due_date IS NULL) ASC, tasks.due_date ASC, (tasks.last_updated_date IS NULL) ASC, tasks.last_updated_date ASC, tasks.lead_id DESC, COALESCE(tasks.meeting_id, 0) DESC";
+        }
+        List<String> clauses = new ArrayList<>();
+        boolean hasDeterministicKey = false;
+        for (Sort.Order order : sort) {
+            String dir = order.isAscending() ? "ASC" : "DESC";
+            String prop = order.getProperty();
+            if ("id".equals(prop) || "leadId".equals(prop)) {
+                clauses.add("tasks.lead_id " + dir);
+                hasDeterministicKey = true;
+            } else if ("dueDate".equals(prop)) {
+                if ("ASC".equals(dir)) {
+                    clauses.add("(tasks.due_date IS NULL) ASC, tasks.due_date ASC");
+                } else {
+                    clauses.add("tasks.due_date DESC");
+                }
+            } else if ("lastUpdatedDate".equals(prop)) {
+                if ("ASC".equals(dir)) {
+                    clauses.add("(tasks.last_updated_date IS NULL) ASC, tasks.last_updated_date ASC");
+                } else {
+                    clauses.add("tasks.last_updated_date DESC");
+                }
+            } else {
+                String expr = switch (prop) {
+                    case "taskType" -> "tasks.task_type";
+                    case "leadCode" -> "tasks.lead_code";
+                    case "clientName" -> "tasks.client_name";
+                    case "meetingDate" -> "tasks.meeting_date";
+                    case "assignedEmployeeName" -> "tasks.sp_name";
+                    default -> throw new BadRequestException("Unsupported pending task sort property: " + prop);
+                };
+                clauses.add(expr + " " + dir);
+            }
+        }
+        if (!hasDeterministicKey) {
+            clauses.add("tasks.lead_id DESC");
+            clauses.add("COALESCE(tasks.meeting_id, 0) DESC");
+        }
+        return "ORDER BY " + String.join(", ", clauses);
+    }
+
+    private String buildWeeklyMeetingProspectOrderBy(Sort sort) {
+        if (sort == null || sort.isUnsorted()) {
+            return "ORDER BY ranked.meeting_date DESC, ranked.meeting_id DESC, ranked.lead_id DESC";
+        }
+        List<String> clauses = new ArrayList<>();
+        boolean hasId = false;
+        for (Sort.Order order : sort) {
+            String dir = order.isAscending() ? "ASC" : "DESC";
+            String prop = order.getProperty();
+            if ("id".equals(prop) || "leadId".equals(prop)) {
+                clauses.add("ranked.lead_id " + dir);
+                hasId = true;
+            } else {
+                String expr = switch (prop) {
+                    case "meetingDate" -> "ranked.meeting_date";
+                    case "leadCode" -> "ranked.lead_code";
+                    case "clientName" -> "ranked.client_name";
+                    case "weekMeetingsCount" -> "ranked.week_meetings_count";
+                    case "assignedEmployeeName" -> "ranked.assigned_emp_name";
+                    default -> throw new BadRequestException("Unsupported weekly meeting prospect sort property: " + prop);
+                };
+                clauses.add(expr + " " + dir);
+            }
+        }
+        if (!hasId) {
+            clauses.add("ranked.meeting_id DESC");
+            clauses.add("ranked.lead_id DESC");
+        }
+        return "ORDER BY " + String.join(", ", clauses);
+    }
+
     private String buildConversionOrderBy(Sort sort) {
         if (sort == null || sort.isUnsorted()) {
             return "ORDER BY l.converted_at DESC, l.id DESC";
@@ -967,6 +1856,35 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 "ELSE 0 END";
     }
 
+    /**
+     * Non-overlapping Today's Task count per eligible non-overdue prospect:
+     * active scheduled/rescheduled eligible-mode meetings due today take precedence;
+     * otherwise unscheduled prospects (has_active_task = 0) due today by next_plan_date
+     * or assignment_date contribute 1.
+     */
+    private String todaysTaskExpr(String pendingCondition) {
+        return "CASE WHEN " + pendingCondition + " THEN " +
+                "CASE WHEN COALESCE(mt.today_active_meeting_count, 0) > 0 " +
+                "THEN COALESCE(mt.today_active_meeting_count, 0) " +
+                "WHEN COALESCE(mt.has_active_task, 0) = 0 AND " + LEAD_TODAY_DUE_EXPR + " = :today " +
+                "THEN 1 ELSE 0 END " +
+                "ELSE 0 END";
+    }
+
+    private String cumulativeProspectColumnsSql() {
+        StringBuilder sb = new StringBuilder();
+        for (int k = SalesDashboardCriteria.MIN_CUMULATIVE_MEETING_THRESHOLD;
+             k <= SalesDashboardCriteria.MAX_CUMULATIVE_MEETING_THRESHOLD;
+             k++) {
+            if (k > SalesDashboardCriteria.MIN_CUMULATIVE_MEETING_THRESHOLD) {
+                sb.append(", ");
+            }
+            sb.append("COALESCE(SUM(CASE WHEN COALESCE(mt.completed_lifetime_count, 0) >= ")
+                    .append(k).append(" THEN 1 ELSE 0 END), 0) AS cum_").append(k);
+        }
+        return sb.toString();
+    }
+
     private String escapeLikeBangLower(String raw) {
         if (!StringUtils.hasText(raw)) {
             return null;
@@ -990,6 +1908,23 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
 
     private Long toNullableLong(Object val) {
         return val == null ? null : ((Number) val).longValue();
+    }
+
+    private Integer toNullableInteger(Object val) {
+        return val == null ? null : ((Number) val).intValue();
+    }
+
+    private LocalTime toLocalTime(Object val) {
+        if (val == null) {
+            return null;
+        }
+        if (val instanceof LocalTime lt) {
+            return lt;
+        }
+        if (val instanceof Time t) {
+            return t.toLocalTime();
+        }
+        return LocalTime.parse(val.toString());
     }
 
     private String asString(Object val) {

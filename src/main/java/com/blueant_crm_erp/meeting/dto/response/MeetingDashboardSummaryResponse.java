@@ -88,10 +88,20 @@ public class MeetingDashboardSummaryResponse {
                 + "scheduled FOLLOW_UP meeting plus eligible active scheduled/rescheduled FOLLOW_UP meeting tasks "
                 + "whose parent prospect is eligible and not overdue.")
         private long pendingTask;
+        @Schema(description = "Non-overlapping count of actionable tasks due today (IST): scheduled/rescheduled "
+                + "meetings with meeting_date = today on eligible non-overdue prospects plus eligible non-overdue "
+                + "leads without an active scheduled meeting whose next_plan_date (or fallback assignment date) = today.")
+        private long todaysTask;
+        @Schema(description = "Current eligible prospects with 0 completed eligible meetings during the previous "
+                + "Monday-Sunday IST calendar week.")
+        private long future7DaysTask;
         private MeetingPeriodMetrics meetings;
         private ClientConversionMetrics conversions;
         private ContactStatus30DaysMetrics last30DaysContactStatus;
         private long prospectsWithFourPlusMeetings;
+        private List<WeeklyTrendPoint> weeklyConversionTrend;
+        private List<WeeklyTrendPoint> weeklyConductedProspectTrend;
+        private List<CumulativeMeetingThresholdPoint> cumulativeProspectMeetings;
     }
 
     @Getter
@@ -141,6 +151,29 @@ public class MeetingDashboardSummaryResponse {
     @AllArgsConstructor
     public static class MonthlyTrendPoint {
         private String month;
+        private String label;
+        private long count;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class WeeklyTrendPoint {
+        private java.time.LocalDate weekStart;
+        private java.time.LocalDate weekEnd;
+        private String label;
+        private long count;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CumulativeMeetingThresholdPoint {
+        private int threshold;
         private String label;
         private long count;
     }

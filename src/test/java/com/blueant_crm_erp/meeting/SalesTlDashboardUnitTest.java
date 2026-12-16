@@ -15,6 +15,7 @@ import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.mapper.MeetingMapper;
 import com.blueant_crm_erp.meeting.repository.MeetingRepository;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardCriteria;
+import com.blueant_crm_erp.meeting.specification.SalesDashboardDateUtil;
 import com.blueant_crm_erp.user.entity.User;
 import com.blueant_crm_erp.user.repository.UserRepository;
 import com.blueant_crm_erp.util.date.DateTimeUtil;
@@ -173,5 +174,30 @@ class SalesTlDashboardUnitTest {
         assertThat(lead.getAssignedSalesPerson()).isSameAs(smB);
         assertThat(lead.getConvertedAt()).isEqualTo(convTime);
         assertThat(lead.getConvertedSalesPerson()).isSameAs(smA);
+    }
+
+    @Test
+    void dateTimeUtil_previousWeekAndCalendarWeeksFromNov1_handlePartialWeeksAndIstBoundaries() {
+        LocalDate midWeek = LocalDate.of(2026, 11, 18); // Wednesday
+        assertThat(SalesDashboardDateUtil.previousWeekMonday(midWeek)).isEqualTo(LocalDate.of(2026, 11, 9));
+        assertThat(SalesDashboardDateUtil.previousWeekSunday(midWeek)).isEqualTo(LocalDate.of(2026, 11, 15));
+
+        LocalDate nov1 = SalesDashboardCriteria.WEEKLY_TREND_START_DATE; // 2026-11-01 (Sunday)
+        assertThat(SalesDashboardDateUtil.calendarWeeksFrom(nov1, LocalDate.of(2026, 10, 31))).isEmpty();
+
+        List<SalesDashboardDateUtil.WeekWindow> windows = SalesDashboardDateUtil.calendarWeeksFrom(nov1, midWeek);
+        assertThat(windows).hasSize(4);
+        // Week 1: partial single Sunday 2026-11-01..2026-11-01
+        assertThat(windows.get(0).weekStart()).isEqualTo(LocalDate.of(2026, 11, 1));
+        assertThat(windows.get(0).weekEnd()).isEqualTo(LocalDate.of(2026, 11, 1));
+        // Week 2: full Mon-Sun 2026-11-02..2026-11-08
+        assertThat(windows.get(1).weekStart()).isEqualTo(LocalDate.of(2026, 11, 2));
+        assertThat(windows.get(1).weekEnd()).isEqualTo(LocalDate.of(2026, 11, 8));
+        // Week 3: full Mon-Sun 2026-11-09..2026-11-15
+        assertThat(windows.get(2).weekStart()).isEqualTo(LocalDate.of(2026, 11, 9));
+        assertThat(windows.get(2).weekEnd()).isEqualTo(LocalDate.of(2026, 11, 15));
+        // Week 4: partial current week 2026-11-16..2026-11-18
+        assertThat(windows.get(3).weekStart()).isEqualTo(LocalDate.of(2026, 11, 16));
+        assertThat(windows.get(3).weekEnd()).isEqualTo(LocalDate.of(2026, 11, 18));
     }
 }

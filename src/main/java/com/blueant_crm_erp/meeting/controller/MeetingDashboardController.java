@@ -4,13 +4,17 @@ import com.blueant_crm_erp.common.dto.response.ApiResponse;
 import com.blueant_crm_erp.common.dto.response.PageResponse;
 import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
+import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
+import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
+import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.service.MeetingDashboardService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -102,5 +106,31 @@ public class MeetingDashboardController {
             @Valid @RequestBody(required = false) ConversionDashboardDrilldownRequest request,
             Pageable pageable) {
         return ApiResponse.success(meetingDashboardService.getDashboardConversions(request, pageable));
+    }
+
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PostMapping("/pending-tasks")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(
+            summary = "Get paginated deduplicated Pending Task or Today's Task drill-down items",
+            description = "Matches summary.teamMetrics.pendingTask (taskScope=PENDING) and summary.teamMetrics.todaysTask (taskScope=TODAY) "
+                    + "with exact 1:1 totalElements parity and deterministic sorting.")
+    public ApiResponse<PageResponse<PendingTaskItemResponse>> getDashboardPendingTasks(
+            @Valid @RequestBody(required = false) PendingTaskDrilldownRequest request,
+            Pageable pageable) {
+        return ApiResponse.success(meetingDashboardService.getDashboardPendingTasks(request, pageable));
+    }
+
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PostMapping("/weekly-meetings/prospects")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(
+            summary = "Get paginated unique prospects met within a weekly trend window",
+            description = "Matches weeklyConductedProspectTrend counts using unique lead deduplication (COUNT(DISTINCT lead_id)) "
+                    + "over historical m.assigned_employee_id scope for COMPLETED+CONDUCTED eligible meetings.")
+    public ApiResponse<PageResponse<WeeklyMeetingProspectItemResponse>> getWeeklyConductedProspects(
+            @Valid @RequestBody(required = false) WeeklyMeetingProspectDrilldownRequest request,
+            Pageable pageable) {
+        return ApiResponse.success(meetingDashboardService.getWeeklyConductedProspects(request, pageable));
     }
 }

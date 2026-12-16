@@ -3,6 +3,7 @@ package com.blueant_crm_erp.meeting.dto.response;
 import com.blueant_crm_erp.lead.enums.LeadPriority;
 import com.blueant_crm_erp.lead.enums.LeadStage;
 import com.blueant_crm_erp.lead.enums.LeadStatus;
+import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -45,6 +46,16 @@ public class ProspectDashboardItemResponse {
     private long completedMeetingsLast30Days;
     private long completedMeetingsCount;
     private String contactStatus30Days;
+
+    private LocalDate lastMeetingDate;
+    private String lastRemarks;
+    private LocalDate nextFollowupDate;
+    private LocalDate dueDate;
+    private Long activeMeetingId;
+    private String activeMeetingCode;
+    private String activeMeetingTitle;
+    private Integer activeMeetingNumber;
+    private MeetingStatus activeMeetingStatus;
 
     private LocalDateTime createdAt;
 }

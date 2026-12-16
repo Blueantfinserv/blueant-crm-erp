@@ -4,6 +4,7 @@ import com.blueant_crm_erp.lead.enums.DuplicateLeadStatus;
 import com.blueant_crm_erp.lead.enums.LeadStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingMode;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
@@ -54,6 +55,15 @@ public final class SalesDashboardCriteria {
     );
 
     public static final String EXCLUDED_DUPLICATE_STATUS_NAME = DuplicateLeadStatus.DUPLICATE.name();
+
+    /**
+     * Authoritative start date (IST) for SM-TL Weekly Client Created and Weekly
+     * Meeting Conducted trend series.
+     */
+    public static final LocalDate WEEKLY_TREND_START_DATE = LocalDate.of(2026, 11, 1);
+
+    public static final int MIN_CUMULATIVE_MEETING_THRESHOLD = 1;
+    public static final int MAX_CUMULATIVE_MEETING_THRESHOLD = 10;
 
     private SalesDashboardCriteria() {
     }

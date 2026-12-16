@@ -13,6 +13,18 @@ public record EmployeeProspectAggregateProjection(
         long onceMetLast30Days,
         long twiceOrMoreMetLast30Days,
         long prospectsWithFourPlusMeetings,
-        long pendingTask
+        long pendingTask,
+        long todaysTask,
+        long future7DaysTask,
+        long cum1Plus,
+        long cum2Plus,
+        long cum3Plus,
+        long cum4Plus,
+        long cum5Plus,
+        long cum6Plus,
+        long cum7Plus,
+        long cum8Plus,
+        long cum9Plus,
+        long cum10Plus
 ) {
 }

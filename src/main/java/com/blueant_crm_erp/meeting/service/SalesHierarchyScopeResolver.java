@@ -82,6 +82,10 @@ public class SalesHierarchyScopeResolver {
                 authorizedSmTls.add(caller);
                 List<HierarchyMemberProjection> directSms = userRepository.findHierarchyMembersByManagerIdsAndRoleCodes(
                         List.of(caller.id()), Status.ACTIVE, SM_ROLE_SET);
+                if (directSms.isEmpty()) {
+                    log.warn("Resolved SM_TL userId={} employeeCode={} has 0 eligible active direct SALES_MANAGER reportees via reporting_manager_id",
+                            caller.id(), caller.employeeCode());
+                }
                 authorizedSms.addAll(directSms);
                 for (HierarchyMemberProjection sm : directSms) {
                     authorizedEmployeeIds.add(sm.id());
@@ -170,6 +174,14 @@ public class SalesHierarchyScopeResolver {
         for (HierarchyMemberProjection sm : authorizedSms) {
             if (sm.reportingManagerId() != null && smsBySmTlId.containsKey(sm.reportingManagerId())) {
                 smsBySmTlId.get(sm.reportingManagerId()).add(sm);
+            }
+        }
+        if (BootstrapConstants.ROLE_SM_HEAD.equals(callerRole)) {
+            for (HierarchyMemberProjection smTl : authorizedSmTls) {
+                if (smsBySmTlId.getOrDefault(smTl.id(), List.of()).isEmpty()) {
+                    log.warn("Resolved SM_HEAD userId={} employeeCode={} has SM_TL userId={} employeeCode={} with 0 eligible active direct SALES_MANAGER reportees via reporting_manager_id",
+                            caller.id(), caller.employeeCode(), smTl.id(), smTl.employeeCode());
+                }
             }
         }
 

@@ -195,7 +195,7 @@ public class UserValidator {
         String managerRoleCode = normalizeRoleCode(manager.getRole() != null ? manager.getRole().getCode() : null);
 
         if (BootstrapConstants.ROLE_SALES_MANAGER.equals(userRoleCode)) {
-            if (!Status.ACTIVE.equals(manager.getStatus())
+            if (!isEligibleSalesHierarchyManager(manager)
                     || !BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)) {
                 throw new BadRequestException(
                         "SALES_MANAGER must report strictly to an active SM_TL user."
@@ -205,7 +205,7 @@ public class UserValidator {
         }
 
         if (BootstrapConstants.ROLE_SM_TL.equals(userRoleCode)) {
-            if (!Status.ACTIVE.equals(manager.getStatus())
+            if (!isEligibleSalesHierarchyManager(manager)
                     || !BootstrapConstants.ROLE_SM_HEAD.equals(managerRoleCode)) {
                 throw new BadRequestException(
                         "SM_TL must report strictly to an active SM_HEAD user."
@@ -215,8 +215,8 @@ public class UserValidator {
         }
 
         if (BootstrapConstants.ROLE_SM_HEAD.equals(userRoleCode)) {
-            if (!Status.ACTIVE.equals(manager.getStatus())) {
-                throw new BadRequestException("Reporting manager for SM_HEAD must be ACTIVE.");
+            if (!isEligibleSalesHierarchyManager(manager)) {
+                throw new BadRequestException("Reporting manager for SM_HEAD must be active and eligible.");
             }
             if (BootstrapConstants.ROLE_SALES_MANAGER.equals(managerRoleCode)
                     || BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)
@@ -235,7 +235,32 @@ public class UserValidator {
             }
         }
 
+        // Enforce strict inbound invariants on SM_TL and SM_HEAD before designation fallback
+        // so non-SALES_MANAGER roles (e.g. RM, SC, PC_COORDINATOR, CRM_ONBOARDING, ADMIN)
+        // cannot be mapped as direct reportees under SM_TL or SM_HEAD.
+        if (BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)) {
+            throw new BadRequestException(
+                    "SM_TL can only be assigned as reporting manager for SALES_MANAGER users."
+            );
+        }
+
+        if (BootstrapConstants.ROLE_SM_HEAD.equals(managerRoleCode)) {
+            throw new BadRequestException(
+                    "SM_HEAD can only be assigned as reporting manager for SM_TL users."
+            );
+        }
+
         validateDesignationHierarchy(userDesignation, manager.getDesignation());
+    }
+
+    private boolean isEligibleSalesHierarchyManager(User manager) {
+        if (manager == null || !manager.isActive()) {
+            return false;
+        }
+        Role managerRole = manager.getRole();
+        return managerRole != null
+                && Boolean.FALSE.equals(managerRole.getDeleted())
+                && Status.ACTIVE.equals(managerRole.getStatus());
     }
 
     public void validateDesignationHierarchy(Designation userDesignation, Designation managerDesignation) {

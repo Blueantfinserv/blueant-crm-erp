@@ -758,7 +758,7 @@ public class SalesManagementHierarchyDashboardIntegrationTest {
         assertThat(demotedSm.getReportingManagerId()).isEqualTo(smTl1.getId());
         assertThat(demotedSm.getRoleId()).isEqualTo(smRole.getId());
 
-        // M1: Valid role change keeping existing compatible reporting manager succeeds (SALES_MANAGER -> RELATIONSHIP_MANAGER under SM_TL; desig RM=4 > TL=3)
+        // Strict SM_TL policy: changing SALES_MANAGER -> RELATIONSHIP_MANAGER while retaining SM_TL manager must fail
         User smForRoleChange = createUser("SMRC_" + tag, "RoleChange", "Rao", smRole, desigSm, smTl1);
         UpdateUserRequest smToRmKeepManager = UpdateUserRequest.builder()
                 .firstName(smForRoleChange.getFirstName())
@@ -771,9 +771,26 @@ public class SalesManagementHierarchyDashboardIntegrationTest {
                 .roleId(rmRole.getId())
                 .status(Status.ACTIVE)
                 .build();
-        UserResponse changedToRm = userService.updateUser(smForRoleChange.getId(), smToRmKeepManager);
+        assertThatThrownBy(() -> userService.updateUser(smForRoleChange.getId(), smToRmKeepManager))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("SM_TL");
+
+        // Changing SALES_MANAGER -> RELATIONSHIP_MANAGER with a valid non-Sales manager (desigBh=1 < desigRm=4) succeeds
+        UpdateUserRequest smToRmValidManager = UpdateUserRequest.builder()
+                .firstName(smForRoleChange.getFirstName())
+                .lastName(smForRoleChange.getLastName())
+                .email(smForRoleChange.getEmail())
+                .mobileNumber(smForRoleChange.getMobileNumber())
+                .departmentId(salesDept.getId())
+                .designationId(desigRm.getId())
+                .teamId(defaultTeam.getId())
+                .roleId(rmRole.getId())
+                .reportingManagerId(bhUser.getId())
+                .status(Status.ACTIVE)
+                .build();
+        UserResponse changedToRm = userService.updateUser(smForRoleChange.getId(), smToRmValidManager);
         assertThat(changedToRm.getRoleId()).isEqualTo(rmRole.getId());
-        assertThat(changedToRm.getReportingManagerId()).isEqualTo(smTl1.getId());
+        assertThat(changedToRm.getReportingManagerId()).isEqualTo(bhUser.getId());
 
         // Unrelated role compatibility: RELATIONSHIP_MANAGER (level 4) -> SALES_MANAGER (level 2) still succeeds
         UserResponse createdRm = userService.createUser(buildCreateUser(

@@ -36,6 +36,10 @@ public interface MeetingRepository extends JpaRepository<Meeting, Long>,
     @org.springframework.data.jpa.repository.Query("SELECT m FROM Meeting m WHERE TRIM(m.meetingCode) = TRIM(:meetingCode) OR UPPER(TRIM(m.meetingCode)) = UPPER(TRIM(:meetingCode))")
     Optional<Meeting> findByMeetingCodeNormalized(@org.springframework.data.repository.query.Param("meetingCode") String meetingCode);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT m FROM Meeting m WHERE TRIM(m.meetingCode) = TRIM(:meetingCode) OR UPPER(TRIM(m.meetingCode)) = UPPER(TRIM(:meetingCode))")
+    Optional<Meeting> findByMeetingCodeNormalizedForUpdate(@org.springframework.data.repository.query.Param("meetingCode") String meetingCode);
+
     /**
      * Check Meeting Code Exists
      */

@@ -21,6 +21,10 @@ public interface ClientMeetingRepository extends JpaRepository<ClientMeeting, Lo
 
     Optional<ClientMeeting> findByMeetingCode(String meetingCode);
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM ClientMeeting m WHERE m.meetingCode = :meetingCode")
+    Optional<ClientMeeting> findByMeetingCodeForUpdate(@Param("meetingCode") String meetingCode);
+
     Optional<ClientMeeting> findByMeetingCodeAndAssignedEmployeeId(String meetingCode, Long assignedEmployeeId);
 
     boolean existsByMeetingCode(String meetingCode);

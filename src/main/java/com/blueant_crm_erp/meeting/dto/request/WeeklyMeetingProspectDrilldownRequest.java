@@ -47,6 +47,16 @@ public class WeeklyMeetingProspectDrilldownRequest {
     @Size(max = 50, message = "SM TL employee IDs filter cannot exceed 50 items.")
     private List<Long> smTlEmployeeIds;
 
+    private Long rmEmployeeId;
+
+    @Size(max = 50, message = "RM employee IDs filter cannot exceed 50 items.")
+    private List<Long> rmEmployeeIds;
+
+    private Long scEmployeeId;
+
+    @Size(max = 50, message = "SC employee IDs filter cannot exceed 50 items.")
+    private List<Long> scEmployeeIds;
+
     @Builder.Default
     private Boolean smOnly = Boolean.TRUE;
 }

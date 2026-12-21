@@ -166,6 +166,18 @@ public class UserServiceImpl implements UserService {
                     );
                 }
             }
+            if (roleChanged && BootstrapConstants.ROLE_RM_TL.equals(previousRoleCode)) {
+                boolean hasActiveRmOrScReportees = userRepository.existsActiveDirectReporteeWithRoles(
+                        userId,
+                        Status.ACTIVE,
+                        Set.of(BootstrapConstants.ROLE_RELATIONSHIP_MANAGER, BootstrapConstants.ROLE_SALES_COORDINATOR)
+                );
+                if (hasActiveRmOrScReportees) {
+                    throw new BadRequestException(
+                            "Cannot change role while active RM or SC reportees still report to this user."
+                    );
+                }
+            }
             user.setRole(nextRole);
         }
         if (request.getDepartmentId() != null) {

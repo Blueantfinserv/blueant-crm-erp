@@ -235,9 +235,44 @@ public class UserValidator {
             }
         }
 
-        // Enforce strict inbound invariants on SM_TL and SM_HEAD before designation fallback
-        // so non-SALES_MANAGER roles (e.g. RM, SC, PC_COORDINATOR, CRM_ONBOARDING, ADMIN)
-        // cannot be mapped as direct reportees under SM_TL or SM_HEAD.
+        // RM + SC direct reporting to active RM_TL
+        if ((BootstrapConstants.ROLE_RELATIONSHIP_MANAGER.equals(userRoleCode)
+                || BootstrapConstants.ROLE_SALES_COORDINATOR.equals(userRoleCode))
+                && BootstrapConstants.ROLE_RM_TL.equals(managerRoleCode)) {
+            if (!isEligibleSalesHierarchyManager(manager)) {
+                throw new BadRequestException(
+                        userRoleCode + " must report to an active RM_TL user."
+                );
+            }
+            return;
+        }
+
+        if (BootstrapConstants.ROLE_RM_TL.equals(userRoleCode)) {
+            if (!isEligibleSalesHierarchyManager(manager)) {
+                throw new BadRequestException("Reporting manager for RM_TL must be active and eligible.");
+            }
+            if (BootstrapConstants.ROLE_RELATIONSHIP_MANAGER.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_SALES_COORDINATOR.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_SALES_MANAGER.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_SM_HEAD.equals(managerRoleCode)
+                    || BootstrapConstants.ROLE_RM_TL.equals(managerRoleCode)) {
+                throw new BadRequestException(
+                        "RM_TL cannot report to RELATIONSHIP_MANAGER, SALES_COORDINATOR, SALES_MANAGER, SM_TL, SM_HEAD, or another RM_TL."
+                );
+            }
+            Set<String> allowedExecutives = Set.of(
+                    BootstrapConstants.ROLE_BUSINESS_HEAD,
+                    BootstrapConstants.ROLE_ADMIN,
+                    BootstrapConstants.ROLE_SUPER_ADMIN
+            );
+            if (allowedExecutives.contains(managerRoleCode)) {
+                return;
+            }
+        }
+
+        // Enforce strict inbound invariants on SM_TL, SM_HEAD, and RM_TL before designation fallback
+        // so unauthorized roles cannot be mapped as direct reportees under team leaders or heads.
         if (BootstrapConstants.ROLE_SM_TL.equals(managerRoleCode)) {
             throw new BadRequestException(
                     "SM_TL can only be assigned as reporting manager for SALES_MANAGER users."
@@ -247,6 +282,12 @@ public class UserValidator {
         if (BootstrapConstants.ROLE_SM_HEAD.equals(managerRoleCode)) {
             throw new BadRequestException(
                     "SM_HEAD can only be assigned as reporting manager for SM_TL users."
+            );
+        }
+
+        if (BootstrapConstants.ROLE_RM_TL.equals(managerRoleCode)) {
+            throw new BadRequestException(
+                    "RM_TL can only be assigned as reporting manager for RELATIONSHIP_MANAGER or SALES_COORDINATOR users."
             );
         }
 

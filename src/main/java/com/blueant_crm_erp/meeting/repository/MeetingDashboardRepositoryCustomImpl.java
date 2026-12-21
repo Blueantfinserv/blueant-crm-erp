@@ -895,6 +895,80 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         return bySeries;
     }
 
+    @Override
+    public Map<String, List<WeeklyCountProjection>> aggregateWeeklyTrendsForScopes(
+            Map<String, Set<Long>> scopeIdsByPrefix,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword) {
+        Map<String, List<WeeklyCountProjection>> bySeries = new LinkedHashMap<>();
+        if (scopeIdsByPrefix == null || scopeIdsByPrefix.isEmpty()) {
+            return bySeries;
+        }
+
+        for (String prefix : scopeIdsByPrefix.keySet()) {
+            bySeries.put(prefix + "_CONV", new ArrayList<>());
+            bySeries.put(prefix + "_COND", new ArrayList<>());
+        }
+
+        if (startDate == null || today == null || today.isBefore(startDate)) {
+            return bySeries;
+        }
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        List<String> branches = new ArrayList<>();
+        // Deduplicate identical non-empty ID sets so repeated subsets share a single SQL UNION branch
+        Map<Set<Long>, String> executedPrefixByIds = new LinkedHashMap<>();
+        Map<String, String> aliasPrefixByRequestedPrefix = new LinkedHashMap<>();
+        int scopeIdx = 0;
+
+        for (Map.Entry<String, Set<Long>> entry : scopeIdsByPrefix.entrySet()) {
+            String prefix = entry.getKey();
+            Set<Long> rawIds = entry.getValue();
+            if (rawIds == null || rawIds.isEmpty()) {
+                continue;
+            }
+            Set<Long> normalizedIds = new LinkedHashSet<>(rawIds);
+            String canonicalPrefix = executedPrefixByIds.get(normalizedIds);
+            if (canonicalPrefix != null) {
+                aliasPrefixByRequestedPrefix.put(prefix, canonicalPrefix);
+                continue;
+            }
+            executedPrefixByIds.put(normalizedIds, prefix);
+            int idx = scopeIdx++;
+            branches.add(buildWeeklyConversionSql(
+                    prefix + "_CONV", "convScopeIds" + idx, normalizedIds, startDate, today, keyword, params));
+            branches.add(buildWeeklyConductedSql(
+                    prefix + "_COND", "condScopeIds" + idx, normalizedIds, startDate, today, eligibleModeNames, keyword, params));
+        }
+
+        if (branches.isEmpty()) {
+            return bySeries;
+        }
+
+        String sql = String.join(" UNION ALL ", branches) + " ORDER BY wk_start ASC";
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        for (Object[] row : rows) {
+            String series = asString(row[0]);
+            LocalDate wk = toLocalDate(row[1]);
+            if (series != null && wk != null && bySeries.containsKey(series)) {
+                bySeries.get(series).add(new WeeklyCountProjection(wk, toLong(row[2])));
+            }
+        }
+
+        for (Map.Entry<String, String> alias : aliasPrefixByRequestedPrefix.entrySet()) {
+            bySeries.put(alias.getKey() + "_CONV", bySeries.get(alias.getValue() + "_CONV"));
+            bySeries.put(alias.getKey() + "_COND", bySeries.get(alias.getValue() + "_COND"));
+        }
+
+        return bySeries;
+    }
+
     private String buildWeeklyConversionSql(
             String seriesKey,
             String scopeParamName,

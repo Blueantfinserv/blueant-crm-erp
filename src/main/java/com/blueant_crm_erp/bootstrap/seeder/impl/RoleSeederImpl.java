@@ -60,7 +60,8 @@ public class RoleSeederImpl implements BootstrapSeeder {
             buildRole("Sales Manager", BootstrapConstants.ROLE_SALES_MANAGER, 7, true, true),
             buildRole("PC Coordinator", BootstrapConstants.ROLE_PC_COORDINATOR, 8, true, false),
             buildRole("CRM Onboarding", BootstrapConstants.ROLE_CRM_ONBOARDING, 9, true, false),
-            buildRole("Sales Manager Head", BootstrapConstants.ROLE_SM_HEAD, 10, true, false)
+            buildRole("Sales Manager Head", BootstrapConstants.ROLE_SM_HEAD, 10, true, false),
+            buildRole("Relationship Manager Team Leader", BootstrapConstants.ROLE_RM_TL, 11, true, false)
         );
 
         List<Role> rolesToSave = new ArrayList<>();

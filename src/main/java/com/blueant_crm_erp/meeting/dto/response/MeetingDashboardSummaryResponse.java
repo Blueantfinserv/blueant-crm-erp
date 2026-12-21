@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.meeting.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -54,6 +55,30 @@ public class MeetingDashboardSummaryResponse {
      */
     @Schema(description = "Caller-only Sales Dashboard metrics strictly separated from teamMetrics.")
     private SalesScopeDashboardMetrics ownDashboardMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Combined metrics for direct reporting RELATIONSHIP_MANAGER members (RM_TL summary only).")
+    private RoleHierarchyGroupSummary rmTeamMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Combined metrics for direct reporting SALES_COORDINATOR members (RM_TL summary only).")
+    private RoleHierarchyGroupSummary scTeamMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Overall combined RM_TL hierarchy totals across RM_TL own + reporting RM + reporting SC without double counting (RM_TL summary only).")
+    private RoleHierarchyGroupSummary overallHierarchyMetrics;
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RoleHierarchyGroupSummary {
+        private String roleCode;
+        private int memberCount;
+        private OwnMeetingMetrics meetingMetrics;
+        private SalesScopeDashboardMetrics dashboardMetrics;
+    }
 
     @Getter
     @Setter

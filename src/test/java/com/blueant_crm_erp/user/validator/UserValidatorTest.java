@@ -38,6 +38,7 @@ class UserValidatorTest {
     private Role smRole;
     private Role smTlRole;
     private Role smHeadRole;
+    private Role rmTlRole;
     private Role rmRole;
     private Role scRole;
     private Role pcRole;
@@ -62,6 +63,7 @@ class UserValidatorTest {
         smRole = role(BootstrapConstants.ROLE_SALES_MANAGER, Status.ACTIVE, false);
         smTlRole = role(BootstrapConstants.ROLE_SM_TL, Status.ACTIVE, false);
         smHeadRole = role(BootstrapConstants.ROLE_SM_HEAD, Status.ACTIVE, false);
+        rmTlRole = role(BootstrapConstants.ROLE_RM_TL, Status.ACTIVE, false);
         rmRole = role(BootstrapConstants.ROLE_RELATIONSHIP_MANAGER, Status.ACTIVE, false);
         scRole = role(BootstrapConstants.ROLE_SALES_COORDINATOR, Status.ACTIVE, false);
         pcRole = role(BootstrapConstants.ROLE_PC_COORDINATOR, Status.ACTIVE, false);
@@ -183,6 +185,37 @@ class UserValidatorTest {
 
         // Designation hierarchy rule still rejects equal/lower manager designation for non-Sales roles
         assertThatThrownBy(() -> userValidator.validateReportingRelationship(rmRole, rmManager, level1Desig))
+                .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    @DisplayName("Valid RM + SC -> RM_TL mappings succeed and non-RM/SC subordinates under RM_TL are rejected")
+    void rmTlHierarchyValidation_enforcesRmAndScOnly() {
+        User rmTlManager = activeUser(rmTlRole, level3Desig);
+        User bhManager = activeUser(bhRole, level1Desig);
+        User inactiveRmTl = User.builder()
+                .role(rmTlRole)
+                .designation(level3Desig)
+                .status(Status.INACTIVE)
+                .accountEnabled(true)
+                .accountLocked(false)
+                .deleted(false)
+                .build();
+
+        assertThatCode(() -> userValidator.validateReportingRelationship(rmRole, rmTlManager, level4Desig))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> userValidator.validateReportingRelationship(scRole, rmTlManager, level4Desig))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> userValidator.validateReportingRelationship(rmTlRole, bhManager, level3Desig))
+                .doesNotThrowAnyException();
+
+        assertThatThrownBy(() -> userValidator.validateReportingRelationship(rmRole, inactiveRmTl, level4Desig))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> userValidator.validateReportingRelationship(smRole, rmTlManager, level4Desig))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> userValidator.validateReportingRelationship(smTlRole, rmTlManager, level3Desig))
+                .isInstanceOf(BadRequestException.class);
+        assertThatThrownBy(() -> userValidator.validateReportingRelationship(pcRole, rmTlManager, level4Desig))
                 .isInstanceOf(BadRequestException.class);
     }
 

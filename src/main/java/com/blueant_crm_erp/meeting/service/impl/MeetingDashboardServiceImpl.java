@@ -55,6 +55,7 @@ import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -107,11 +108,12 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         long startMs = System.currentTimeMillis();
         MeetingDashboardRequest effectiveRequest = validateRequest(request);
         ResolvedHierarchyScope scope = scopeResolver.resolveScope(effectiveRequest);
+        boolean isRmTl = scope.isRmTlCaller();
 
         Set<Long> aggregateTargetIds = new LinkedHashSet<>(scope.effectiveEmployeeIds());
         aggregateTargetIds.add(scope.caller().id());
 
-        Set<Long> salesScopeTargetIds = new LinkedHashSet<>(scope.effectiveSmIds());
+        Set<Long> salesScopeTargetIds = new LinkedHashSet<>(isRmTl ? aggregateTargetIds : scope.effectiveSmIds());
         salesScopeTargetIds.add(scope.caller().id());
 
         LocalDate today = DateTimeUtil.today(applicationClock);
@@ -126,15 +128,31 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 salesScopeTargetIds, today, effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
                 eligibleModes, effectiveRequest.getKeyword());
 
-        Map<String, List<WeeklyCountProjection>> weeklyBySeries = weekWindows.isEmpty()
-                ? Map.of()
-                : meetingRepository.aggregateWeeklyTrends(
-                        scope.effectiveSmIds(),
-                        scope.caller().id(),
-                        SalesDashboardCriteria.WEEKLY_TREND_START_DATE,
-                        today,
-                        eligibleModes,
-                        effectiveRequest.getKeyword());
+        Map<String, List<WeeklyCountProjection>> weeklyBySeries;
+        if (weekWindows.isEmpty()) {
+            weeklyBySeries = Map.of();
+        } else if (isRmTl) {
+            Map<String, Set<Long>> scopeSets = new LinkedHashMap<>();
+            scopeSets.put("TEAM", scope.effectiveSmIds());
+            scopeSets.put("RM", scope.effectiveRmIds());
+            scopeSets.put("SC", scope.effectiveScIds());
+            scopeSets.put("OWN", Set.of(scope.caller().id()));
+            scopeSets.put("OVERALL", scope.effectiveEmployeeIds());
+            weeklyBySeries = meetingRepository.aggregateWeeklyTrendsForScopes(
+                    scopeSets,
+                    SalesDashboardCriteria.WEEKLY_TREND_START_DATE,
+                    today,
+                    eligibleModes,
+                    effectiveRequest.getKeyword());
+        } else {
+            weeklyBySeries = meetingRepository.aggregateWeeklyTrends(
+                    scope.effectiveSmIds(),
+                    scope.caller().id(),
+                    SalesDashboardCriteria.WEEKLY_TREND_START_DATE,
+                    today,
+                    eligibleModes,
+                    effectiveRequest.getKeyword());
+        }
         List<WeeklyTrendPoint> teamWeeklyConversions = buildWeeklyTrendPoints(
                 weekWindows,
                 weeklyBySeries.getOrDefault("TEAM_CONV", List.of()));
@@ -148,13 +166,8 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 weekWindows,
                 weeklyBySeries.getOrDefault("OWN_COND", List.of()));
 
-        MetricAccumulator combined = new MetricAccumulator();
-        for (Long empId : scope.effectiveEmployeeIds()) {
-            combined.add(metricsByEmp.get(empId));
-        }
-
-        MetricAccumulator own = new MetricAccumulator();
-        own.add(metricsByEmp.get(scope.caller().id()));
+        MetricAccumulator combined = accumulateMeetings(scope.effectiveEmployeeIds(), metricsByEmp);
+        MetricAccumulator own = accumulateMeetings(List.of(scope.caller().id()), metricsByEmp);
 
         SalesScopeDashboardMetrics teamMetrics = buildSalesScopeDashboardMetrics(
                 scope.effectiveSms().size(),
@@ -171,6 +184,52 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 trendMonths,
                 ownWeeklyConversions,
                 ownWeeklyConductedProspects);
+
+        MeetingDashboardSummaryResponse.RoleHierarchyGroupSummary rmTeamMetrics = null;
+        MeetingDashboardSummaryResponse.RoleHierarchyGroupSummary scTeamMetrics = null;
+        MeetingDashboardSummaryResponse.RoleHierarchyGroupSummary overallHierarchyMetrics = null;
+        if (isRmTl) {
+            Set<Long> rmIds = scope.effectiveRmIds();
+            rmTeamMetrics = MeetingDashboardSummaryResponse.RoleHierarchyGroupSummary.builder()
+                    .roleCode(BootstrapConstants.ROLE_RELATIONSHIP_MANAGER)
+                    .memberCount(rmIds.size())
+                    .meetingMetrics(toOwnMeetingMetrics(accumulateMeetings(rmIds, metricsByEmp)))
+                    .dashboardMetrics(buildSalesScopeDashboardMetrics(
+                            rmIds.size(),
+                            rmIds,
+                            salesMetricsByEmp,
+                            trendMonths,
+                            buildWeeklyTrendPoints(weekWindows, weeklyBySeries.getOrDefault("RM_CONV", List.of())),
+                            buildWeeklyTrendPoints(weekWindows, weeklyBySeries.getOrDefault("RM_COND", List.of()))))
+                    .build();
+
+            Set<Long> scIds = scope.effectiveScIds();
+            scTeamMetrics = MeetingDashboardSummaryResponse.RoleHierarchyGroupSummary.builder()
+                    .roleCode(BootstrapConstants.ROLE_SALES_COORDINATOR)
+                    .memberCount(scIds.size())
+                    .meetingMetrics(toOwnMeetingMetrics(accumulateMeetings(scIds, metricsByEmp)))
+                    .dashboardMetrics(buildSalesScopeDashboardMetrics(
+                            scIds.size(),
+                            scIds,
+                            salesMetricsByEmp,
+                            trendMonths,
+                            buildWeeklyTrendPoints(weekWindows, weeklyBySeries.getOrDefault("SC_CONV", List.of())),
+                            buildWeeklyTrendPoints(weekWindows, weeklyBySeries.getOrDefault("SC_COND", List.of()))))
+                    .build();
+
+            overallHierarchyMetrics = MeetingDashboardSummaryResponse.RoleHierarchyGroupSummary.builder()
+                    .roleCode(BootstrapConstants.ROLE_RM_TL)
+                    .memberCount(scope.effectiveEmployeeIds().size())
+                    .meetingMetrics(toOwnMeetingMetrics(combined))
+                    .dashboardMetrics(buildSalesScopeDashboardMetrics(
+                            scope.effectiveEmployeeIds().size(),
+                            scope.effectiveEmployeeIds(),
+                            salesMetricsByEmp,
+                            trendMonths,
+                            buildWeeklyTrendPoints(weekWindows, weeklyBySeries.getOrDefault("OVERALL_CONV", List.of())),
+                            buildWeeklyTrendPoints(weekWindows, weeklyBySeries.getOrDefault("OVERALL_COND", List.of()))))
+                    .build();
+        }
 
         long durationMs = System.currentTimeMillis() - startMs;
         logDashboardTiming("summary", scope, durationMs);
@@ -193,21 +252,12 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .verifiedMeetings(combined.verifiedMeetings)
                 .rejectedMeetings(combined.rejectedMeetings)
                 .clarificationMeetings(combined.clarificationMeetings)
-                .ownMetrics(MeetingDashboardSummaryResponse.OwnMeetingMetrics.builder()
-                        .totalMeetings(own.totalMeetings)
-                        .scheduledMeetings(own.scheduledMeetings)
-                        .completedMeetings(own.completedMeetings)
-                        .rescheduledMeetings(own.rescheduledMeetings)
-                        .cancelledMeetings(own.cancelledMeetings)
-                        .noShowMeetings(own.noShowMeetings)
-                        .notConductedMeetings(own.notConductedMeetings)
-                        .pendingVerificationMeetings(own.pendingVerificationMeetings)
-                        .verifiedMeetings(own.verifiedMeetings)
-                        .rejectedMeetings(own.rejectedMeetings)
-                        .clarificationMeetings(own.clarificationMeetings)
-                        .build())
+                .ownMetrics(toOwnMeetingMetrics(own))
                 .teamMetrics(teamMetrics)
                 .ownDashboardMetrics(ownDashboardMetrics)
+                .rmTeamMetrics(rmTeamMetrics)
+                .scTeamMetrics(scTeamMetrics)
+                .overallHierarchyMetrics(overallHierarchyMetrics)
                 .build();
     }
 
@@ -218,7 +268,18 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         MeetingDashboardRequest effectiveRequest = validateRequest(request);
         ResolvedHierarchyScope scope = scopeResolver.resolveScope(effectiveRequest);
 
-        List<HierarchyMemberProjection> targetMembers = scope.effectiveSms();
+        List<HierarchyMemberProjection> targetMembers;
+        if (scope.isRmTlCaller()) {
+            targetMembers = new ArrayList<>();
+            boolean includeCaller = !Boolean.TRUE.equals(effectiveRequest.getSmOnly())
+                    && scope.effectiveEmployeeIds().contains(scope.caller().id());
+            if (includeCaller) {
+                targetMembers.add(scope.caller());
+            }
+            targetMembers.addAll(scope.effectiveSms());
+        } else {
+            targetMembers = scope.effectiveSms();
+        }
         if (targetMembers.isEmpty()) {
             logDashboardTiming("member-performance", scope, System.currentTimeMillis() - startMs);
             return List.of();
@@ -269,6 +330,9 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         Set<Long> directSmUnionIds = new LinkedHashSet<>();
         for (HierarchyMemberProjection smTl : targetTeams) {
             teamAndMemberIds.add(smTl.id());
+            if (scope.isRmTlCaller()) {
+                directSmUnionIds.add(smTl.id());
+            }
             for (HierarchyMemberProjection sm : scope.smsBySmTlId().getOrDefault(smTl.id(), List.of())) {
                 if (scope.effectiveSmIds().contains(sm.id())) {
                     teamAndMemberIds.add(sm.id());
@@ -311,6 +375,31 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 memberResponses.add(toMemberResponse(sm, m, s));
             }
 
+            MemberMeetingPerformanceResponse ownPerf = null;
+            TeamMeetingPerformanceResponse.RoleGroupPerformanceSummary rmSummary = null;
+            TeamMeetingPerformanceResponse.RoleGroupPerformanceSummary scSummary = null;
+            TeamMeetingPerformanceResponse.RoleGroupPerformanceSummary combinedSummary = null;
+            List<MemberMeetingPerformanceResponse> rmMemberResponses = null;
+            List<MemberMeetingPerformanceResponse> scMemberResponses = null;
+
+            if (scope.isRmTlCaller()) {
+                ownPerf = toMemberResponse(smTl, metricsByEmp.get(smTl.id()), salesMetricsByEmp.get(smTl.id()));
+                List<HierarchyMemberProjection> rmProjs = scope.effectiveRms();
+                List<HierarchyMemberProjection> scProjs = scope.effectiveScs();
+                rmMemberResponses = rmProjs.stream()
+                        .map(m -> toMemberResponse(m, metricsByEmp.get(m.id()), salesMetricsByEmp.get(m.id())))
+                        .toList();
+                scMemberResponses = scProjs.stream()
+                        .map(m -> toMemberResponse(m, metricsByEmp.get(m.id()), salesMetricsByEmp.get(m.id())))
+                        .toList();
+                rmSummary = buildRoleGroupPerformanceSummary(
+                        BootstrapConstants.ROLE_RELATIONSHIP_MANAGER, rmProjs, metricsByEmp, salesMetricsByEmp);
+                scSummary = buildRoleGroupPerformanceSummary(
+                        BootstrapConstants.ROLE_SALES_COORDINATOR, scProjs, metricsByEmp, salesMetricsByEmp);
+                combinedSummary = buildRoleGroupPerformanceSummary(
+                        "RM_AND_SC", directSms, metricsByEmp, salesMetricsByEmp);
+            }
+
             result.add(TeamMeetingPerformanceResponse.builder()
                     .smTlId(smTl.id())
                     .smTlEmployeeCode(smTl.employeeCode())
@@ -345,6 +434,12 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                     .twiceOrMoreMetLast30Days(teamSales.twiceOrMoreMetLast30Days)
                     .prospectsWithFourPlusMeetings(teamSales.prospectsWithFourPlusMeetings)
                     .members(memberResponses)
+                    .ownPerformance(ownPerf)
+                    .rmTeamSummary(rmSummary)
+                    .scTeamSummary(scSummary)
+                    .combinedTeamSummary(combinedSummary)
+                    .rmMembers(rmMemberResponses)
+                    .scMembers(scMemberResponses)
                     .build());
         }
 
@@ -429,7 +524,11 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 effectiveRequest.getSmEmployeeId(),
                 effectiveRequest.getSmEmployeeIds(),
                 effectiveRequest.getSmTlEmployeeId(),
-                effectiveRequest.getSmTlEmployeeIds()
+                effectiveRequest.getSmTlEmployeeIds(),
+                effectiveRequest.getRmEmployeeId(),
+                effectiveRequest.getRmEmployeeIds(),
+                effectiveRequest.getScEmployeeId(),
+                effectiveRequest.getScEmployeeIds()
         );
         Set<Long> targetIds = Boolean.FALSE.equals(effectiveRequest.getSmOnly())
                 ? scope.effectiveEmployeeIds()
@@ -480,7 +579,11 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 effectiveRequest.getSmEmployeeId(),
                 effectiveRequest.getSmEmployeeIds(),
                 effectiveRequest.getSmTlEmployeeId(),
-                effectiveRequest.getSmTlEmployeeIds()
+                effectiveRequest.getSmTlEmployeeIds(),
+                effectiveRequest.getRmEmployeeId(),
+                effectiveRequest.getRmEmployeeIds(),
+                effectiveRequest.getScEmployeeId(),
+                effectiveRequest.getScEmployeeIds()
         );
         Set<Long> targetIds = Boolean.FALSE.equals(effectiveRequest.getSmOnly())
                 ? scope.effectiveEmployeeIds()
@@ -525,7 +628,11 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 effectiveRequest.getSmEmployeeId(),
                 effectiveRequest.getSmEmployeeIds(),
                 effectiveRequest.getSmTlEmployeeId(),
-                effectiveRequest.getSmTlEmployeeIds()
+                effectiveRequest.getSmTlEmployeeIds(),
+                effectiveRequest.getRmEmployeeId(),
+                effectiveRequest.getRmEmployeeIds(),
+                effectiveRequest.getScEmployeeId(),
+                effectiveRequest.getScEmployeeIds()
         );
         Set<Long> targetIds = Boolean.FALSE.equals(effectiveRequest.getSmOnly())
                 ? scope.effectiveEmployeeIds()
@@ -591,7 +698,11 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 effectiveRequest.getSmEmployeeId(),
                 effectiveRequest.getSmEmployeeIds(),
                 effectiveRequest.getSmTlEmployeeId(),
-                effectiveRequest.getSmTlEmployeeIds()
+                effectiveRequest.getSmTlEmployeeIds(),
+                effectiveRequest.getRmEmployeeId(),
+                effectiveRequest.getRmEmployeeIds(),
+                effectiveRequest.getScEmployeeId(),
+                effectiveRequest.getScEmployeeIds()
         );
         Set<Long> targetIds = Boolean.FALSE.equals(effectiveRequest.getSmOnly())
                 ? scope.effectiveEmployeeIds()
@@ -839,6 +950,81 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .onceMetLast30Days(sales != null ? sales.onceMetLast30Days() : 0L)
                 .twiceOrMoreMetLast30Days(sales != null ? sales.twiceOrMoreMetLast30Days() : 0L)
                 .prospectsWithFourPlusMeetings(sales != null ? sales.prospectsWithFourPlusMeetings() : 0L)
+                .build();
+    }
+
+    private MetricAccumulator accumulateMeetings(
+            Collection<Long> employeeIds,
+            Map<Long, EmployeeMeetingAggregateProjection> metricsByEmp) {
+        MetricAccumulator acc = new MetricAccumulator();
+        if (employeeIds != null) {
+            for (Long empId : employeeIds) {
+                acc.add(metricsByEmp.get(empId));
+            }
+        }
+        return acc;
+    }
+
+    private MeetingDashboardSummaryResponse.OwnMeetingMetrics toOwnMeetingMetrics(MetricAccumulator acc) {
+        return MeetingDashboardSummaryResponse.OwnMeetingMetrics.builder()
+                .totalMeetings(acc.totalMeetings)
+                .scheduledMeetings(acc.scheduledMeetings)
+                .completedMeetings(acc.completedMeetings)
+                .rescheduledMeetings(acc.rescheduledMeetings)
+                .cancelledMeetings(acc.cancelledMeetings)
+                .noShowMeetings(acc.noShowMeetings)
+                .notConductedMeetings(acc.notConductedMeetings)
+                .pendingVerificationMeetings(acc.pendingVerificationMeetings)
+                .verifiedMeetings(acc.verifiedMeetings)
+                .rejectedMeetings(acc.rejectedMeetings)
+                .clarificationMeetings(acc.clarificationMeetings)
+                .build();
+    }
+
+    private TeamMeetingPerformanceResponse.RoleGroupPerformanceSummary buildRoleGroupPerformanceSummary(
+            String roleCode,
+            List<HierarchyMemberProjection> members,
+            Map<Long, EmployeeMeetingAggregateProjection> metricsByEmp,
+            Map<Long, EmployeeSalesScopeAggregateProjection> salesMetricsByEmp) {
+        MetricAccumulator meetings = new MetricAccumulator();
+        SalesScopeAccumulator sales = new SalesScopeAccumulator();
+        if (members != null) {
+            for (HierarchyMemberProjection member : members) {
+                meetings.add(metricsByEmp.get(member.id()));
+                sales.add(salesMetricsByEmp.get(member.id()));
+            }
+        }
+        return TeamMeetingPerformanceResponse.RoleGroupPerformanceSummary.builder()
+                .roleCode(roleCode)
+                .memberCount(members != null ? members.size() : 0)
+                .totalMeetings(meetings.totalMeetings)
+                .scheduledMeetings(meetings.scheduledMeetings)
+                .completedMeetings(meetings.completedMeetings)
+                .rescheduledMeetings(meetings.rescheduledMeetings)
+                .cancelledMeetings(meetings.cancelledMeetings)
+                .noShowMeetings(meetings.noShowMeetings)
+                .notConductedMeetings(meetings.notConductedMeetings)
+                .pendingVerificationMeetings(meetings.pendingVerificationMeetings)
+                .verifiedMeetings(meetings.verifiedMeetings)
+                .rejectedMeetings(meetings.rejectedMeetings)
+                .clarificationMeetings(meetings.clarificationMeetings)
+                .totalLeads(sales.totalLeads)
+                .pendingLeads(sales.pendingLeads)
+                .overdueLeads(sales.overdueLeads)
+                .pendingTask(sales.pendingTask)
+                .todaysTask(sales.todaysTask)
+                .future7DaysTask(sales.future7DaysTask)
+                .completedMeetingsToday(sales.meetingsToday)
+                .completedMeetingsThisWeek(sales.meetingsThisWeek)
+                .completedMeetingsThisMonth(sales.meetingsThisMonth)
+                .completedMeetingsLastMonth(sales.meetingsLastMonth)
+                .conversionsThisWeek(sales.conversionsThisWeek)
+                .conversionsThisMonth(sales.conversionsThisMonth)
+                .conversionsLastMonth(sales.conversionsLastMonth)
+                .notMetLast30Days(sales.notMetLast30Days)
+                .onceMetLast30Days(sales.onceMetLast30Days)
+                .twiceOrMoreMetLast30Days(sales.twiceOrMoreMetLast30Days)
+                .prospectsWithFourPlusMeetings(sales.prospectsWithFourPlusMeetings)
                 .build();
     }
 

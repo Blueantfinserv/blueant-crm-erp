@@ -39,7 +39,7 @@ public class MeetingDashboardController {
 
     private final MeetingDashboardService meetingDashboardService;
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/summary")
     @ResponseStatus(HttpStatus.OK)
     @Operation(
@@ -57,7 +57,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getDashboardSummary(request));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_TEAM_MEMBER_VIEW') or hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_TEAM_MEMBER_VIEW') or hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/member-performance")
     @ResponseStatus(HttpStatus.OK)
     @Operation(summary = "Get individual SM member-wise meeting performance within authorized scope")
@@ -66,7 +66,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getMemberPerformance(request));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_TEAM') or hasAuthority('MEETING_DASHBOARD_HIERARCHY') or hasAuthority('MEETING_TL_MEMBER_VIEW') or hasAnyRole('SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_TEAM') or hasAuthority('MEETING_DASHBOARD_HIERARCHY') or hasAuthority('MEETING_TL_MEMBER_VIEW') or hasAnyRole('SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/team-performance")
     @ResponseStatus(HttpStatus.OK)
     @Operation(summary = "Get SM_TL team-wise aggregated and member-wise meeting performance")
@@ -75,7 +75,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getTeamPerformance(request));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/meetings")
     @ResponseStatus(HttpStatus.OK)
     @Operation(summary = "Get paginated Prospect Meeting records within authorized Sales Management hierarchy")
@@ -85,7 +85,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getDashboardMeetings(request, pageable));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/prospects")
     @ResponseStatus(HttpStatus.OK)
     @Operation(summary = "Get paginated eligible Prospect drill-down records within authorized Sales Management hierarchy")
@@ -95,7 +95,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getDashboardProspects(request, pageable));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/conversions")
     @ResponseStatus(HttpStatus.OK)
     @Operation(
@@ -108,7 +108,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getDashboardConversions(request, pageable));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/pending-tasks")
     @ResponseStatus(HttpStatus.OK)
     @Operation(
@@ -121,7 +121,7 @@ public class MeetingDashboardController {
         return ApiResponse.success(meetingDashboardService.getDashboardPendingTasks(request, pageable));
     }
 
-    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'ADMIN', 'SUPER_ADMIN')")
+    @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/weekly-meetings/prospects")
     @ResponseStatus(HttpStatus.OK)
     @Operation(

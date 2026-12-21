@@ -79,6 +79,8 @@ public final class BootstrapConstants {
 
     public static final String ROLE_SM_HEAD = "SM_HEAD";
 
+    public static final String ROLE_RM_TL = "RM_TL";
+
     @Deprecated
     public static final String ROLE_TEAM_LEADER = "TEAM_LEADER";
 

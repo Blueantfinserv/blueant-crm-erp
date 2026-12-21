@@ -40,6 +40,10 @@ public class SalesHierarchyScopeResolver {
 
     private static final Set<String> SM_ROLE_SET = Set.of(BootstrapConstants.ROLE_SALES_MANAGER);
     private static final Set<String> SM_TL_ROLE_SET = Set.of(BootstrapConstants.ROLE_SM_TL);
+    private static final Set<String> RM_TL_MEMBER_ROLES = Set.of(
+            BootstrapConstants.ROLE_RELATIONSHIP_MANAGER,
+            BootstrapConstants.ROLE_SALES_COORDINATOR
+    );
     private static final Set<String> ALL_HIERARCHY_ROLES = Set.of(
             BootstrapConstants.ROLE_SM_HEAD,
             BootstrapConstants.ROLE_SM_TL,
@@ -55,7 +59,11 @@ public class SalesHierarchyScopeResolver {
                 effectiveReq.getSmEmployeeId(),
                 effectiveReq.getSmEmployeeIds(),
                 effectiveReq.getSmTlEmployeeId(),
-                effectiveReq.getSmTlEmployeeIds()
+                effectiveReq.getSmTlEmployeeIds(),
+                effectiveReq.getRmEmployeeId(),
+                effectiveReq.getRmEmployeeIds(),
+                effectiveReq.getScEmployeeId(),
+                effectiveReq.getScEmployeeIds()
         );
     }
 
@@ -65,11 +73,35 @@ public class SalesHierarchyScopeResolver {
             Collection<Long> smEmployeeIds,
             Long smTlEmployeeId,
             Collection<Long> smTlEmployeeIds) {
+        return resolveScope(
+                smEmployeeId,
+                smEmployeeIds,
+                smTlEmployeeId,
+                smTlEmployeeIds,
+                null,
+                null,
+                null,
+                null
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public ResolvedHierarchyScope resolveScope(
+            Long smEmployeeId,
+            Collection<Long> smEmployeeIds,
+            Long smTlEmployeeId,
+            Collection<Long> smTlEmployeeIds,
+            Long rmEmployeeId,
+            Collection<Long> rmEmployeeIds,
+            Long scEmployeeId,
+            Collection<Long> scEmployeeIds) {
         HierarchyMemberProjection caller = resolveAuthenticatedCaller();
         String callerRole = normalizeRoleCode(caller.roleCode());
 
         List<HierarchyMemberProjection> authorizedSmTls = new ArrayList<>();
         List<HierarchyMemberProjection> authorizedSms = new ArrayList<>();
+        List<HierarchyMemberProjection> authorizedRms = new ArrayList<>();
+        List<HierarchyMemberProjection> authorizedScs = new ArrayList<>();
         Set<Long> authorizedEmployeeIds = new LinkedHashSet<>();
 
         switch (callerRole) {
@@ -89,6 +121,26 @@ public class SalesHierarchyScopeResolver {
                 authorizedSms.addAll(directSms);
                 for (HierarchyMemberProjection sm : directSms) {
                     authorizedEmployeeIds.add(sm.id());
+                }
+            }
+            case BootstrapConstants.ROLE_RM_TL -> {
+                authorizedEmployeeIds.add(caller.id());
+                authorizedSmTls.add(caller);
+                List<HierarchyMemberProjection> directRmSc = userRepository.findHierarchyMembersByManagerIdsAndRoleCodes(
+                        List.of(caller.id()), Status.ACTIVE, RM_TL_MEMBER_ROLES);
+                if (directRmSc.isEmpty()) {
+                    log.warn("Resolved RM_TL userId={} employeeCode={} has 0 eligible active direct RM/SC reportees via reporting_manager_id",
+                            caller.id(), caller.employeeCode());
+                }
+                for (HierarchyMemberProjection member : directRmSc) {
+                    authorizedEmployeeIds.add(member.id());
+                    authorizedSms.add(member);
+                    String memberRole = normalizeRoleCode(member.roleCode());
+                    if (BootstrapConstants.ROLE_RELATIONSHIP_MANAGER.equals(memberRole)) {
+                        authorizedRms.add(member);
+                    } else if (BootstrapConstants.ROLE_SALES_COORDINATOR.equals(memberRole)) {
+                        authorizedScs.add(member);
+                    }
                 }
             }
             case BootstrapConstants.ROLE_SM_HEAD -> {
@@ -133,9 +185,17 @@ public class SalesHierarchyScopeResolver {
         }
 
         Set<Long> requestedSmIds = mergeIds(smEmployeeId, smEmployeeIds, "smEmployeeIds");
+        Set<Long> requestedRmIds = mergeIds(rmEmployeeId, rmEmployeeIds, "rmEmployeeIds");
+        Set<Long> requestedScIds = mergeIds(scEmployeeId, scEmployeeIds, "scEmployeeIds");
         Set<Long> requestedSmTlIds = mergeIds(smTlEmployeeId, smTlEmployeeIds, "smTlEmployeeIds");
 
         Set<Long> authorizedSmTlIdSet = authorizedSmTls.stream()
+                .map(HierarchyMemberProjection::id)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<Long> authorizedRmIdSet = authorizedRms.stream()
+                .map(HierarchyMemberProjection::id)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Set<Long> authorizedScIdSet = authorizedScs.stream()
                 .map(HierarchyMemberProjection::id)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
@@ -149,7 +209,7 @@ public class SalesHierarchyScopeResolver {
                     log.warn("Cross-team access denied: userId={} role={} requested smTlEmployeeId={}",
                             caller.id(), callerRole, requestedTlId);
                     throw new AccessDeniedException(
-                            "Requested SM_TL (" + requestedTlId + ") is outside your authorized hierarchy."
+                            "Requested team leader (" + requestedTlId + ") is outside your authorized hierarchy."
                     );
                 }
             }
@@ -166,6 +226,35 @@ public class SalesHierarchyScopeResolver {
                 }
             }
         }
+
+        if (!requestedRmIds.isEmpty()) {
+            for (Long requestedRmId : requestedRmIds) {
+                if (!authorizedRmIdSet.contains(requestedRmId)) {
+                    log.warn("Cross-team access denied: userId={} role={} requested rmEmployeeId={}",
+                            caller.id(), callerRole, requestedRmId);
+                    throw new AccessDeniedException(
+                            "Requested RM (" + requestedRmId + ") is outside your authorized scope."
+                    );
+                }
+            }
+        }
+
+        if (!requestedScIds.isEmpty()) {
+            for (Long requestedScId : requestedScIds) {
+                if (!authorizedScIdSet.contains(requestedScId)) {
+                    log.warn("Cross-team access denied: userId={} role={} requested scEmployeeId={}",
+                            caller.id(), callerRole, requestedScId);
+                    throw new AccessDeniedException(
+                            "Requested SC (" + requestedScId + ") is outside your authorized scope."
+                    );
+                }
+            }
+        }
+
+        Set<Long> requestedMemberIds = new LinkedHashSet<>();
+        requestedMemberIds.addAll(requestedSmIds);
+        requestedMemberIds.addAll(requestedRmIds);
+        requestedMemberIds.addAll(requestedScIds);
 
         Map<Long, List<HierarchyMemberProjection>> smsBySmTlId = new LinkedHashMap<>();
         for (HierarchyMemberProjection smTl : authorizedSmTls) {
@@ -198,8 +287,8 @@ public class SalesHierarchyScopeResolver {
             }
         }
 
-        if (!requestedSmIds.isEmpty()) {
-            effectiveEmployeeIds.retainAll(requestedSmIds);
+        if (!requestedMemberIds.isEmpty()) {
+            effectiveEmployeeIds.retainAll(requestedMemberIds);
         }
 
         List<HierarchyMemberProjection> effectiveSmTls = requestedSmTlIds.isEmpty()
@@ -209,7 +298,15 @@ public class SalesHierarchyScopeResolver {
         List<HierarchyMemberProjection> effectiveSms = authorizedSms.stream()
                 .filter(sm -> requestedSmTlIds.isEmpty()
                         || (sm.reportingManagerId() != null && requestedSmTlIds.contains(sm.reportingManagerId())))
-                .filter(sm -> requestedSmIds.isEmpty() || requestedSmIds.contains(sm.id()))
+                .filter(sm -> requestedMemberIds.isEmpty() || requestedMemberIds.contains(sm.id()))
+                .toList();
+
+        List<HierarchyMemberProjection> effectiveRms = authorizedRms.stream()
+                .filter(rm -> requestedMemberIds.isEmpty() || requestedMemberIds.contains(rm.id()))
+                .toList();
+
+        List<HierarchyMemberProjection> effectiveScs = authorizedScs.stream()
+                .filter(sc -> requestedMemberIds.isEmpty() || requestedMemberIds.contains(sc.id()))
                 .toList();
 
         return new ResolvedHierarchyScope(
@@ -221,7 +318,11 @@ public class SalesHierarchyScopeResolver {
                 effectiveSmTls,
                 authorizedSms,
                 effectiveSms,
-                smsBySmTlId
+                smsBySmTlId,
+                authorizedRms,
+                effectiveRms,
+                authorizedScs,
+                effectiveScs
         );
     }
 
@@ -312,8 +413,16 @@ public class SalesHierarchyScopeResolver {
             List<HierarchyMemberProjection> effectiveSmTls,
             List<HierarchyMemberProjection> authorizedSms,
             List<HierarchyMemberProjection> effectiveSms,
-            Map<Long, List<HierarchyMemberProjection>> smsBySmTlId
+            Map<Long, List<HierarchyMemberProjection>> smsBySmTlId,
+            List<HierarchyMemberProjection> authorizedRms,
+            List<HierarchyMemberProjection> effectiveRms,
+            List<HierarchyMemberProjection> authorizedScs,
+            List<HierarchyMemberProjection> effectiveScs
     ) {
+        public boolean isRmTlCaller() {
+            return BootstrapConstants.ROLE_RM_TL.equals(callerRoleCode);
+        }
+
         public Set<Long> effectiveSmIds() {
             return effectiveSms.stream()
                     .map(HierarchyMemberProjection::id)
@@ -322,6 +431,18 @@ public class SalesHierarchyScopeResolver {
 
         public Set<Long> authorizedSmIds() {
             return authorizedSms.stream()
+                    .map(HierarchyMemberProjection::id)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+        }
+
+        public Set<Long> effectiveRmIds() {
+            return effectiveRms.stream()
+                    .map(HierarchyMemberProjection::id)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+        }
+
+        public Set<Long> effectiveScIds() {
+            return effectiveScs.stream()
                     .map(HierarchyMemberProjection::id)
                     .collect(Collectors.toCollection(LinkedHashSet::new));
         }

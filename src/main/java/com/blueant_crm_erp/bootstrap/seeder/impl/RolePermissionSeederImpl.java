@@ -98,7 +98,8 @@ public class RolePermissionSeederImpl implements BootstrapSeeder {
                             || p.getCode().equals("MEETING_TL_MEMBER_VIEW")) {
                         shouldMap = true;
                     }
-                } else if (role.getCode().equals(BootstrapConstants.ROLE_SM_TL)) {
+                } else if (role.getCode().equals(BootstrapConstants.ROLE_SM_TL)
+                        || role.getCode().equals(BootstrapConstants.ROLE_RM_TL)) {
                     if (p.getCode().contains("_READ")
                             || p.getCode().equals("MEETING_DASHBOARD_OWN")
                             || p.getCode().equals("MEETING_DASHBOARD_TEAM")

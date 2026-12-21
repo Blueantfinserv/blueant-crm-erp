@@ -101,6 +101,14 @@ public interface MeetingDashboardRepositoryCustom {
             String keyword
     );
 
+    Map<String, List<WeeklyCountProjection>> aggregateWeeklyTrendsForScopes(
+            Map<String, Set<Long>> scopeIdsByPrefix,
+            LocalDate startDate,
+            LocalDate today,
+            List<String> eligibleModeNames,
+            String keyword
+    );
+
     Page<PendingTaskItemResponse> findDashboardPendingTasks(
             Set<Long> scopedEmployeeIds,
             PendingTaskDrilldownRequest request,

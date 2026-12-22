@@ -109,7 +109,7 @@ public class CreateClientRegistrationRequest {
 
     private LocalDate applicationReceivedDate;
 
-    @Size(max = 50, message = "Application mode cannot exceed 50 characters.")
+    @Size(max = 1000, message = "Application mode cannot exceed 1000 characters.")
     private String applicationMode;
 
     @Size(max = 255, message = "Investment type cannot exceed 255 characters.")

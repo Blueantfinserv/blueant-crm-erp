@@ -162,7 +162,7 @@ public class Client extends BaseVersionEntity {
     @Column(name = "application_received_date")
     private java.time.LocalDate applicationReceivedDate;
 
-    @Column(name = "application_mode", length = 50)
+    @Column(name = "application_mode", length = 1000)
     private String applicationMode;
 
     @Column(name = "first_investment_amount", precision = 15, scale = 2)

@@ -126,7 +126,7 @@ public class UpdateClientRequest {
 
     private LocalDate applicationReceivedDate;
 
-    @Size(max = 50, message = "Application mode must not exceed 50 characters")
+    @Size(max = 1000, message = "Application mode cannot exceed 1000 characters.")
     private String applicationMode;
 
     private List<String> investmentTypes;

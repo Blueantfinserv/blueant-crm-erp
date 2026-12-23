@@ -1,9 +1,11 @@
 package com.blueant_crm_erp.meeting.repository;
 
+import com.blueant_crm_erp.client.enums.ClientStatus;
 import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.lead.enums.LeadPriority;
 import com.blueant_crm_erp.lead.enums.LeadStage;
 import com.blueant_crm_erp.lead.enums.LeadStatus;
+import com.blueant_crm_erp.meeting.dto.projection.EmployeeClientMetricsProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeConversionPeriodProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingAggregateProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingPeriodProjection;
@@ -18,6 +20,7 @@ import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest.TaskT
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest.ProspectBucket;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
@@ -27,6 +30,7 @@ import com.blueant_crm_erp.meeting.entity.MeetingVerification;
 import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingType;
+import com.blueant_crm_erp.meeting.service.SalesHierarchyScopeResolver;
 import com.blueant_crm_erp.meeting.specification.MeetingSearchSpecification;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardCriteria;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardDateUtil;
@@ -49,6 +53,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Repository;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
@@ -2053,5 +2059,532 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 cb.sum(cb.<Long>selectCase().when(condition, 1L).otherwise(0L)),
                 0L
         );
+    }
+
+    @Override
+    public List<EmployeeClientMetricsProjection> aggregateClientMetricsByEmployee(
+            Set<Long> scopedEmployeeIds,
+            LocalDate today,
+            LocalDate fromDate,
+            LocalDate toDate,
+            boolean hasMeetingModeFilter,
+            List<String> eligibleModeNames,
+            String keyword) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
+            return List.of();
+        }
+
+        LocalDate weekStart = DateTimeUtil.startOfWeekMonday(today);
+        LocalDate weekEnd = DateTimeUtil.endOfWeekSunday(today);
+        List<YearMonth> months = DateTimeUtil.last4CalendarMonths(today);
+        LocalDate m0Start = months.get(0).atDay(1);
+        LocalDate m0End = months.get(0).atEndOfMonth();
+        LocalDate m1Start = months.get(1).atDay(1);
+        LocalDate m1End = months.get(1).atEndOfMonth();
+        LocalDate m2Start = months.get(2).atDay(1);
+        LocalDate m2End = months.get(2).atEndOfMonth();
+        LocalDate m3Start = months.get(3).atDay(1);
+        LocalDate m3End = months.get(3).atEndOfMonth();
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("clientScopedIds", scopedEmployeeIds);
+        params.put("cmModes", effectiveModes(eligibleModeNames));
+        params.put("cmToday", Date.valueOf(today));
+        params.put("cmWeekStart", Date.valueOf(weekStart));
+        params.put("cmWeekEnd", Date.valueOf(weekEnd));
+        params.put("cmM0Start", Date.valueOf(m0Start));
+        params.put("cmM0End", Date.valueOf(m0End));
+        params.put("cmM1Start", Date.valueOf(m1Start));
+        params.put("cmM1End", Date.valueOf(m1End));
+        params.put("cmM2Start", Date.valueOf(m2Start));
+        params.put("cmM2End", Date.valueOf(m2End));
+        params.put("cmM3Start", Date.valueOf(m3Start));
+        params.put("cmM3End", Date.valueOf(m3End));
+
+        String cmRangeCond = buildDateRangeCondition("cm.meeting_date", "cmFromDate", "cmToDate", fromDate, toDate, params);
+        String leadMtgRangeCond = buildDateRangeCondition("m.meeting_date", "cmFromDate", "cmToDate", fromDate, toDate, params);
+
+        String kw = escapeLikeBangLower(keyword);
+        String clientKwSql = "";
+        String meetingKwSql = "";
+        String leadKwSql = "";
+        String convKwSql = "";
+        String updateKwSql = "";
+        if (kw != null) {
+            params.put("clientKw", kw);
+            clientKwSql = " AND (LOWER(c.client_code) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(c.mobile_number) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(c.email, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.employee_code, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.first_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.last_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :clientKw ESCAPE '!')";
+            meetingKwSql = " AND (LOWER(cm.meeting_code) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(c.client_code) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(c.mobile_number) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(c.email, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.employee_code, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.first_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.last_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :clientKw ESCAPE '!')";
+            leadKwSql = " AND (LOWER(l.lead_code) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(l.client_name) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(l.mobile_number) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(l.email, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.employee_code, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.first_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.last_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :clientKw ESCAPE '!')";
+            convKwSql = " AND (LOWER(l.lead_code) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(l.client_name) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(l.mobile_number) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(l.email, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(cu.employee_code, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(cu.first_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(cu.last_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(TRIM(CONCAT(COALESCE(cu.first_name, ''), ' ', COALESCE(cu.last_name, '')))) LIKE :clientKw ESCAPE '!')";
+            updateKwSql = " AND (LOWER(m.meeting_code) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(l.client_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(l.lead_code, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(l.mobile_number, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.employee_code, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.first_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(COALESCE(sp.last_name, '')) LIKE :clientKw ESCAPE '!' "
+                    + "OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :clientKw ESCAPE '!')";
+        }
+
+        String portfolioBranch = "SELECT c.sales_person_id AS emp_id, "
+                + "COUNT(DISTINCT c.id) AS total_clients, "
+                + "COALESCE(SUM(CASE WHEN c.lead_id IS NULL THEN 1 ELSE 0 END), 0) AS crm_assigned_clients, "
+                + "COALESCE(SUM(CASE WHEN c.lead_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS converted_clients, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'ACTIVE' THEN 1 ELSE 0 END), 0) AS active_clients, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'INACTIVE' THEN 1 ELSE 0 END), 0) AS inactive_clients, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'SUSPENDED' THEN 1 ELSE 0 END), 0) AS suspended_clients, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'ACTIVE' AND c.next_followup_date IS NOT NULL AND c.next_followup_date >= :cmToday THEN 1 ELSE 0 END), 0) AS pending_client_followups, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'ACTIVE' AND c.next_followup_date IS NOT NULL AND c.next_followup_date < :cmToday THEN 1 ELSE 0 END), 0) AS overdue_client_followups, "
+                + "0 AS cm_total, 0 AS cm_scheduled, 0 AS cm_completed, 0 AS cm_rescheduled, "
+                + "0 AS cm_cancelled, 0 AS cm_no_show, 0 AS cm_not_conducted, 0 AS cm_pending, "
+                + "0 AS cmv_pending, 0 AS cmv_verified, 0 AS cmv_rejected, 0 AS cmv_clarification, "
+                + "0 AS cm_today, 0 AS cm_week, 0 AS cm_this_month, 0 AS cm_last_month, "
+                + "0 AS cm_m0, 0 AS cm_m1, 0 AS cm_m2, 0 AS cm_m3, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_total, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_today, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_week, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_this_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_last_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m0, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m1, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m2, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
+                + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
+                + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
+                + "0 AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "FROM clients c "
+                + "LEFT JOIN users sp ON sp.id = c.sales_person_id "
+                + "WHERE c.is_deleted = 0 AND c.sales_person_id IN (:clientScopedIds)"
+                + clientKwSql
+                + " GROUP BY c.sales_person_id";
+
+        String verifiedBizAmtExpr = "CASE WHEN cmv.id IS NOT NULL "
+                + "AND cmv.verification_status = 'VERIFIED' "
+                + "AND UPPER(COALESCE(cmv.business_generated, '')) = 'YES' "
+                + "THEN COALESCE(cmv.investment_amount, item_totals.items_sum, 0) ELSE 0 END";
+
+        String cmModeCond = hasMeetingModeFilter ? " AND cm.meeting_mode IN (:cmModes)" : "";
+        String cmFilterCond = "(" + cmRangeCond + ")" + cmModeCond;
+        String conductedEligibleCond = "cm.meeting_status = 'COMPLETED' AND cm.meeting_conducted = 'CONDUCTED' AND cm.meeting_mode IN (:cmModes)";
+
+        String clientMeetingBranch = "SELECT c.sales_person_id AS emp_id, "
+                + "0 AS total_clients, 0 AS crm_assigned_clients, 0 AS converted_clients, "
+                + "0 AS active_clients, 0 AS inactive_clients, 0 AS suspended_clients, "
+                + "0 AS pending_client_followups, 0 AS overdue_client_followups, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " THEN 1 ELSE 0 END), 0) AS cm_total, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status = 'SCHEDULED' THEN 1 ELSE 0 END), 0) AS cm_scheduled, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS cm_completed, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status = 'RESCHEDULED' THEN 1 ELSE 0 END), 0) AS cm_rescheduled, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status = 'CANCELLED' THEN 1 ELSE 0 END), 0) AS cm_cancelled, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status = 'NO_SHOW' THEN 1 ELSE 0 END), 0) AS cm_no_show, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status = 'NOT_CONDUCTED' THEN 1 ELSE 0 END), 0) AS cm_not_conducted, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cm.meeting_status IN ('SCHEDULED', 'RESCHEDULED') THEN 1 ELSE 0 END), 0) AS cm_pending, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cmv.verification_status = 'PENDING' THEN 1 ELSE 0 END), 0) AS cmv_pending, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cmv.verification_status = 'VERIFIED' THEN 1 ELSE 0 END), 0) AS cmv_verified, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cmv.verification_status = 'REJECTED' THEN 1 ELSE 0 END), 0) AS cmv_rejected, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " AND cmv.verification_status = 'CLARIFICATION' THEN 1 ELSE 0 END), 0) AS cmv_clarification, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date = :cmToday THEN 1 ELSE 0 END), 0) AS cm_today, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmWeekStart AND :cmWeekEnd THEN 1 ELSE 0 END), 0) AS cm_week, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmM3Start AND :cmM3End THEN 1 ELSE 0 END), 0) AS cm_this_month, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmM2Start AND :cmM2End THEN 1 ELSE 0 END), 0) AS cm_last_month, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmM0Start AND :cmM0End THEN 1 ELSE 0 END), 0) AS cm_m0, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmM1Start AND :cmM1End THEN 1 ELSE 0 END), 0) AS cm_m1, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmM2Start AND :cmM2End THEN 1 ELSE 0 END), 0) AS cm_m2, "
+                + "COALESCE(SUM(CASE WHEN " + conductedEligibleCond + " AND cm.meeting_date BETWEEN :cmM3Start AND :cmM3End THEN 1 ELSE 0 END), 0) AS cm_m3, "
+                + "COALESCE(SUM(CASE WHEN " + cmFilterCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_total, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date = :cmToday" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_today, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmWeekStart AND :cmWeekEnd" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_week, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM3Start AND :cmM3End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_this_month, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM2Start AND :cmM2End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_last_month, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM0Start AND :cmM0End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_m0, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM1Start AND :cmM1End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_m1, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM2Start AND :cmM2End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_m2, "
+                + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM3Start AND :cmM3End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_m3, "
+                + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
+                + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
+                + "0 AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "FROM client_meetings cm "
+                + "INNER JOIN clients c ON c.id = cm.client_id "
+                + "LEFT JOIN users sp ON sp.id = c.sales_person_id "
+                + "LEFT JOIN client_meeting_verifications cmv ON cmv.id = ("
+                + "  SELECT MAX(cmv2.id) FROM client_meeting_verifications cmv2 "
+                + "  WHERE cmv2.client_meeting_id = cm.id AND cmv2.is_current = 1 AND cmv2.is_deleted = 0"
+                + ") "
+                + "LEFT JOIN ("
+                + "  SELECT bi.client_meeting_verification_id AS verif_id, "
+                + "         COALESCE(SUM(CASE WHEN bi.amount > 0 THEN bi.amount ELSE 0 END), 0) AS items_sum "
+                + "  FROM client_meeting_verification_business_items bi "
+                + "  GROUP BY bi.client_meeting_verification_id"
+                + ") item_totals ON item_totals.verif_id = cmv.id "
+                + "WHERE cm.is_deleted = 0 AND c.is_deleted = 0 AND c.sales_person_id IN (:clientScopedIds)"
+                + meetingKwSql
+                + " GROUP BY c.sales_person_id";
+
+        String leadPipelineBranch = "SELECT l.assigned_sales_person_id AS emp_id, "
+                + "0 AS total_clients, 0 AS crm_assigned_clients, 0 AS converted_clients, "
+                + "0 AS active_clients, 0 AS inactive_clients, 0 AS suspended_clients, "
+                + "0 AS pending_client_followups, 0 AS overdue_client_followups, "
+                + "0 AS cm_total, 0 AS cm_scheduled, 0 AS cm_completed, 0 AS cm_rescheduled, "
+                + "0 AS cm_cancelled, 0 AS cm_no_show, 0 AS cm_not_conducted, 0 AS cm_pending, "
+                + "0 AS cmv_pending, 0 AS cmv_verified, 0 AS cmv_rejected, 0 AS cmv_clarification, "
+                + "0 AS cm_today, 0 AS cm_week, 0 AS cm_this_month, 0 AS cm_last_month, "
+                + "0 AS cm_m0, 0 AS cm_m1, 0 AS cm_m2, 0 AS cm_m3, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_total, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_today, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_week, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_this_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_last_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m0, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m1, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m2, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
+                + "COUNT(DISTINCT l.id) AS l_total, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status = 'NEW' THEN 1 ELSE 0 END), 0) AS l_new, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status IN ('ASSIGNED', 'CONTACTED') THEN 1 ELSE 0 END), 0) AS l_calling, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status = 'FOLLOW_UP_PENDING' THEN 1 ELSE 0 END), 0) AS l_followup, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status = 'MEETING_SCHEDULED' THEN 1 ELSE 0 END), 0) AS l_mtg_sched, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status = 'MEETING_COMPLETED' THEN 1 ELSE 0 END), 0) AS l_mtg_comp, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status IN ('WORK_IN_PROGRESS', 'DOCUMENT_PENDING', 'ON_HOLD') THEN 1 ELSE 0 END), 0) AS l_active_work, "
+                + "COALESCE(SUM(CASE WHEN l.lead_status = 'CONVERTED' THEN 1 ELSE 0 END), 0) AS l_converted, "
+                + "0 AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "FROM leads l "
+                + "LEFT JOIN users sp ON sp.id = l.assigned_sales_person_id "
+                + "WHERE l.is_deleted = 0 AND l.duplicate_lead_status <> 'DUPLICATE' "
+                + "AND l.assigned_sales_person_id IN (:clientScopedIds)"
+                + leadKwSql
+                + " GROUP BY l.assigned_sales_person_id";
+
+        String conversionBranch = "SELECT l.converted_sales_person_id AS emp_id, "
+                + "0 AS total_clients, 0 AS crm_assigned_clients, 0 AS converted_clients, "
+                + "0 AS active_clients, 0 AS inactive_clients, 0 AS suspended_clients, "
+                + "0 AS pending_client_followups, 0 AS overdue_client_followups, "
+                + "0 AS cm_total, 0 AS cm_scheduled, 0 AS cm_completed, 0 AS cm_rescheduled, "
+                + "0 AS cm_cancelled, 0 AS cm_no_show, 0 AS cm_not_conducted, 0 AS cm_pending, "
+                + "0 AS cmv_pending, 0 AS cmv_verified, 0 AS cmv_rejected, 0 AS cmv_clarification, "
+                + "0 AS cm_today, 0 AS cm_week, 0 AS cm_this_month, 0 AS cm_last_month, "
+                + "0 AS cm_m0, 0 AS cm_m1, 0 AS cm_m2, 0 AS cm_m3, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_total, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_today, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_week, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_this_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_last_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m0, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m1, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m2, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
+                + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
+                + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
+                + "COUNT(DISTINCT l.id) AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "FROM leads l "
+                + "LEFT JOIN users cu ON cu.id = l.converted_sales_person_id "
+                + "WHERE l.is_deleted = 0 AND l.converted_at IS NOT NULL "
+                + "AND l.converted_sales_person_id IN (:clientScopedIds)"
+                + convKwSql
+                + " GROUP BY l.converted_sales_person_id";
+
+        String meetingUpdatesBranch = "SELECT m.assigned_employee_id AS emp_id, "
+                + "0 AS total_clients, 0 AS crm_assigned_clients, 0 AS converted_clients, "
+                + "0 AS active_clients, 0 AS inactive_clients, 0 AS suspended_clients, "
+                + "0 AS pending_client_followups, 0 AS overdue_client_followups, "
+                + "0 AS cm_total, 0 AS cm_scheduled, 0 AS cm_completed, 0 AS cm_rescheduled, "
+                + "0 AS cm_cancelled, 0 AS cm_no_show, 0 AS cm_not_conducted, 0 AS cm_pending, "
+                + "0 AS cmv_pending, 0 AS cmv_verified, 0 AS cmv_rejected, 0 AS cmv_clarification, "
+                + "0 AS cm_today, 0 AS cm_week, 0 AS cm_this_month, 0 AS cm_last_month, "
+                + "0 AS cm_m0, 0 AS cm_m1, 0 AS cm_m2, 0 AS cm_m3, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_total, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_today, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_week, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_this_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_last_month, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m0, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m1, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m2, "
+                + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
+                + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
+                + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
+                + "0 AS total_lead_conversions, "
+                + "COUNT(DISTINCT mu.id) AS lead_mtg_updates "
+                + "FROM meeting_updates mu "
+                + "INNER JOIN meetings m ON m.id = mu.meeting_id "
+                + "LEFT JOIN leads l ON l.id = m.lead_id "
+                + "LEFT JOIN users sp ON sp.id = m.assigned_employee_id "
+                + "WHERE m.is_deleted = 0 AND m.status = 'ACTIVE' "
+                + "AND m.assigned_employee_id IN (:clientScopedIds) AND (" + leadMtgRangeCond + ")"
+                + updateKwSql
+                + " GROUP BY m.assigned_employee_id";
+
+        String sql = "SELECT t.emp_id, "
+                + "COALESCE(SUM(t.total_clients), 0), "
+                + "COALESCE(SUM(t.crm_assigned_clients), 0), "
+                + "COALESCE(SUM(t.converted_clients), 0), "
+                + "COALESCE(SUM(t.active_clients), 0), "
+                + "COALESCE(SUM(t.inactive_clients), 0), "
+                + "COALESCE(SUM(t.suspended_clients), 0), "
+                + "COALESCE(SUM(t.pending_client_followups), 0), "
+                + "COALESCE(SUM(t.overdue_client_followups), 0), "
+                + "COALESCE(SUM(t.cm_total), 0), "
+                + "COALESCE(SUM(t.cm_scheduled), 0), "
+                + "COALESCE(SUM(t.cm_completed), 0), "
+                + "COALESCE(SUM(t.cm_rescheduled), 0), "
+                + "COALESCE(SUM(t.cm_cancelled), 0), "
+                + "COALESCE(SUM(t.cm_no_show), 0), "
+                + "COALESCE(SUM(t.cm_not_conducted), 0), "
+                + "COALESCE(SUM(t.cm_pending), 0), "
+                + "COALESCE(SUM(t.cmv_pending), 0), "
+                + "COALESCE(SUM(t.cmv_verified), 0), "
+                + "COALESCE(SUM(t.cmv_rejected), 0), "
+                + "COALESCE(SUM(t.cmv_clarification), 0), "
+                + "COALESCE(SUM(t.cm_today), 0), "
+                + "COALESCE(SUM(t.cm_week), 0), "
+                + "COALESCE(SUM(t.cm_this_month), 0), "
+                + "COALESCE(SUM(t.cm_last_month), 0), "
+                + "COALESCE(SUM(t.cm_m0), 0), "
+                + "COALESCE(SUM(t.cm_m1), 0), "
+                + "COALESCE(SUM(t.cm_m2), 0), "
+                + "COALESCE(SUM(t.cm_m3), 0), "
+                + "COALESCE(SUM(t.biz_total), 0), "
+                + "COALESCE(SUM(t.biz_today), 0), "
+                + "COALESCE(SUM(t.biz_week), 0), "
+                + "COALESCE(SUM(t.biz_this_month), 0), "
+                + "COALESCE(SUM(t.biz_last_month), 0), "
+                + "COALESCE(SUM(t.biz_m0), 0), "
+                + "COALESCE(SUM(t.biz_m1), 0), "
+                + "COALESCE(SUM(t.biz_m2), 0), "
+                + "COALESCE(SUM(t.biz_m3), 0), "
+                + "COALESCE(SUM(t.l_total), 0), "
+                + "COALESCE(SUM(t.l_new), 0), "
+                + "COALESCE(SUM(t.l_calling), 0), "
+                + "COALESCE(SUM(t.l_followup), 0), "
+                + "COALESCE(SUM(t.l_mtg_sched), 0), "
+                + "COALESCE(SUM(t.l_mtg_comp), 0), "
+                + "COALESCE(SUM(t.l_active_work), 0), "
+                + "COALESCE(SUM(t.l_converted), 0), "
+                + "COALESCE(SUM(t.total_lead_conversions), 0), "
+                + "COALESCE(SUM(t.lead_mtg_updates), 0) "
+                + "FROM (" + portfolioBranch + " UNION ALL " + clientMeetingBranch
+                + " UNION ALL " + leadPipelineBranch + " UNION ALL " + conversionBranch
+                + " UNION ALL " + meetingUpdatesBranch
+                + ") t GROUP BY t.emp_id";
+
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        List<EmployeeClientMetricsProjection> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            result.add(new EmployeeClientMetricsProjection(
+                    toNullableLong(row[0]),
+                    toLong(row[1]),
+                    toLong(row[2]),
+                    toLong(row[3]),
+                    toLong(row[4]),
+                    toLong(row[5]),
+                    toLong(row[6]),
+                    toLong(row[7]),
+                    toLong(row[8]),
+                    toLong(row[9]),
+                    toLong(row[10]),
+                    toLong(row[11]),
+                    toLong(row[12]),
+                    toLong(row[13]),
+                    toLong(row[14]),
+                    toLong(row[15]),
+                    toLong(row[16]),
+                    toLong(row[17]),
+                    toLong(row[18]),
+                    toLong(row[19]),
+                    toLong(row[20]),
+                    toLong(row[21]),
+                    toLong(row[22]),
+                    toLong(row[23]),
+                    toLong(row[24]),
+                    toLong(row[25]),
+                    toLong(row[26]),
+                    toLong(row[27]),
+                    toLong(row[28]),
+                    toBigDecimal(row[29]),
+                    toBigDecimal(row[30]),
+                    toBigDecimal(row[31]),
+                    toBigDecimal(row[32]),
+                    toBigDecimal(row[33]),
+                    toBigDecimal(row[34]),
+                    toBigDecimal(row[35]),
+                    toBigDecimal(row[36]),
+                    toBigDecimal(row[37]),
+                    toLong(row[38]),
+                    toLong(row[39]),
+                    toLong(row[40]),
+                    toLong(row[41]),
+                    toLong(row[42]),
+                    toLong(row[43]),
+                    toLong(row[44]),
+                    toLong(row[45]),
+                    toLong(row[46]),
+                    toLong(row[47])
+            ));
+        }
+        return result;
+    }
+
+    @Override
+    public ClientBusinessDetailsResult findClientBusinessDetailsByEmployee(
+            Set<Long> scopedEmployeeIds,
+            LocalDate fromDate,
+            LocalDate toDate,
+            boolean hasMeetingModeFilter,
+            List<String> eligibleModeNames,
+            String keyword,
+            int limit) {
+        int effectiveLimit = Math.max(1, Math.min(limit, MeetingSearchCriteriaHelper.MAX_PAGE_SIZE));
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
+            return new ClientBusinessDetailsResult(List.of(), 0L, effectiveLimit, false);
+        }
+
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("clientScopedIds", scopedEmployeeIds);
+        String rangeCond = buildDateRangeCondition("cm.meeting_date", "cbdFromDate", "cbdToDate", fromDate, toDate, params);
+
+        StringBuilder whereExtra = new StringBuilder();
+        if (!"1 = 1".equals(rangeCond)) {
+            whereExtra.append(" AND ").append(rangeCond);
+        }
+        if (hasMeetingModeFilter) {
+            params.put("cbdModes", effectiveModes(eligibleModeNames));
+            whereExtra.append(" AND cm.meeting_mode IN (:cbdModes)");
+        }
+
+        String kw = escapeLikeBangLower(keyword);
+        if (kw != null) {
+            params.put("cbdKw", kw);
+            whereExtra.append(" AND (LOWER(cm.meeting_code) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(c.client_code) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(c.client_name) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(c.mobile_number) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(COALESCE(c.email, '')) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(COALESCE(sp.employee_code, '')) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(COALESCE(sp.first_name, '')) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(COALESCE(sp.last_name, '')) LIKE :cbdKw ESCAPE '!' ")
+                    .append("OR LOWER(TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))) LIKE :cbdKw ESCAPE '!')");
+        }
+
+        String innerSql = "SELECT c.id AS client_id, c.client_code, c.client_name, "
+                + "CASE WHEN c.lead_id IS NULL THEN 'CRM_ASSIGNED' ELSE 'LEAD_CONVERTED' END AS client_origin, "
+                + "c.client_status, sp.id AS sp_id, sp.employee_code, "
+                + "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS sp_name, "
+                + "r.code AS role_code, "
+                + "COUNT(DISTINCT cm.id) AS verified_mtgs, "
+                + "COALESCE(SUM(COALESCE(cmv.investment_amount, item_totals.items_sum, 0)), 0) AS total_biz, "
+                + "MAX(cm.meeting_date) AS last_biz_date "
+                + "FROM client_meetings cm "
+                + "INNER JOIN clients c ON c.id = cm.client_id "
+                + "LEFT JOIN users sp ON sp.id = c.sales_person_id "
+                + "LEFT JOIN roles r ON r.id = sp.role_id "
+                + "INNER JOIN client_meeting_verifications cmv ON cmv.id = ("
+                + "  SELECT MAX(cmv2.id) FROM client_meeting_verifications cmv2 "
+                + "  WHERE cmv2.client_meeting_id = cm.id AND cmv2.is_current = 1 AND cmv2.is_deleted = 0"
+                + ") "
+                + "LEFT JOIN ("
+                + "  SELECT bi.client_meeting_verification_id AS verif_id, "
+                + "         COALESCE(SUM(CASE WHEN bi.amount > 0 THEN bi.amount ELSE 0 END), 0) AS items_sum "
+                + "  FROM client_meeting_verification_business_items bi "
+                + "  GROUP BY bi.client_meeting_verification_id"
+                + ") item_totals ON item_totals.verif_id = cmv.id "
+                + "WHERE cm.is_deleted = 0 AND c.is_deleted = 0 "
+                + "AND c.sales_person_id IN (:clientScopedIds) "
+                + "AND cmv.verification_status = 'VERIFIED' "
+                + "AND UPPER(COALESCE(cmv.business_generated, '')) = 'YES' "
+                + whereExtra
+                + " GROUP BY c.id, c.client_code, c.client_name, c.lead_id, c.client_status, "
+                + "sp.id, sp.employee_code, sp.first_name, sp.last_name, r.code "
+                + "HAVING COALESCE(SUM(COALESCE(cmv.investment_amount, item_totals.items_sum, 0)), 0) > 0";
+
+        String sql = "SELECT t.*, COUNT(*) OVER() AS total_matching_clients FROM (" + innerSql + ") t "
+                + "ORDER BY t.total_biz DESC, t.client_id DESC";
+
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+        query.setMaxResults(effectiveLimit);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        long totalCount = rows.isEmpty() ? 0L : toLong(rows.get(0)[12]);
+        List<ClientBusinessDetailItem> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            String roleCode = SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[8]));
+            result.add(ClientBusinessDetailItem.builder()
+                    .clientId(toNullableLong(row[0]))
+                    .clientCode(asString(row[1]))
+                    .clientName(asString(row[2]))
+                    .clientOrigin(asString(row[3]))
+                    .clientStatus(parseEnum(ClientStatus.class, row[4]))
+                    .assignedSalesPersonId(toNullableLong(row[5]))
+                    .assignedSalesPersonCode(asString(row[6]))
+                    .assignedSalesPersonName(normalizeBlankToNull(asString(row[7])))
+                    .assignedSalesPersonRole(roleCode.isEmpty() ? null : roleCode)
+                    .verifiedBusinessMeetingsCount(toLong(row[9]))
+                    .totalBusinessGenerated(toBigDecimal(row[10]))
+                    .lastBusinessDate(toLocalDate(row[11]))
+                    .build());
+        }
+        return new ClientBusinessDetailsResult(result, totalCount, effectiveLimit, totalCount > effectiveLimit);
+    }
+
+    private String buildDateRangeCondition(
+            String columnExpr,
+            String fromParam,
+            String toParam,
+            LocalDate fromDate,
+            LocalDate toDate,
+            Map<String, Object> params) {
+        List<String> parts = new ArrayList<>(2);
+        if (fromDate != null) {
+            params.put(fromParam, Date.valueOf(fromDate));
+            parts.add(columnExpr + " >= :" + fromParam);
+        }
+        if (toDate != null) {
+            params.put(toParam, Date.valueOf(toDate));
+            parts.add(columnExpr + " <= :" + toParam);
+        }
+        return parts.isEmpty() ? "1 = 1" : String.join(" AND ", parts);
+    }
+
+    private BigDecimal toBigDecimal(Object val) {
+        if (val == null) {
+            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        }
+        if (val instanceof BigDecimal bd) {
+            return bd.setScale(2, RoundingMode.HALF_UP);
+        }
+        return new BigDecimal(val.toString()).setScale(2, RoundingMode.HALF_UP);
     }
 }

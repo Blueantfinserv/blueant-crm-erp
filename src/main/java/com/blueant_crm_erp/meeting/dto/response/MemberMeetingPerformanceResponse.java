@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.meeting.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -49,4 +50,7 @@ public class MemberMeetingPerformanceResponse {
     private long onceMetLast30Days;
     private long twiceOrMoreMetLast30Days;
     private long prospectsWithFourPlusMeetings;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ClientPortfolioMetrics clientMetrics;
 }

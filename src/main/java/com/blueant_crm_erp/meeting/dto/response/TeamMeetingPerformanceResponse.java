@@ -72,6 +72,27 @@ public class TeamMeetingPerformanceResponse {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private List<MemberMeetingPerformanceResponse> scMembers;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ClientPortfolioMetrics rmTeamClientMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ClientPortfolioMetrics scTeamClientMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ClientPortfolioMetrics combinedTeamClientMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<ClientBusinessDetailItem> clientBusinessDetails;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Long clientBusinessDetailsTotalCount;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Integer clientBusinessDetailsLimit;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Boolean clientBusinessDetailsTruncated;
+
     @Getter
     @Setter
     @Builder
@@ -111,5 +132,8 @@ public class TeamMeetingPerformanceResponse {
         private long onceMetLast30Days;
         private long twiceOrMoreMetLast30Days;
         private long prospectsWithFourPlusMeetings;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private ClientPortfolioMetrics clientMetrics;
     }
 }

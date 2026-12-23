@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.meeting.repository;
 
+import com.blueant_crm_erp.meeting.dto.projection.EmployeeClientMetricsProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeConversionPeriodProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingAggregateProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingPeriodProjection;
@@ -11,6 +12,7 @@ import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
@@ -123,4 +125,32 @@ public interface MeetingDashboardRepositoryCustom {
             LocalDate toDate,
             Pageable pageable
     );
+
+    List<EmployeeClientMetricsProjection> aggregateClientMetricsByEmployee(
+            Set<Long> scopedEmployeeIds,
+            LocalDate today,
+            LocalDate fromDate,
+            LocalDate toDate,
+            boolean hasMeetingModeFilter,
+            List<String> eligibleModeNames,
+            String keyword
+    );
+
+    ClientBusinessDetailsResult findClientBusinessDetailsByEmployee(
+            Set<Long> scopedEmployeeIds,
+            LocalDate fromDate,
+            LocalDate toDate,
+            boolean hasMeetingModeFilter,
+            List<String> eligibleModeNames,
+            String keyword,
+            int limit
+    );
+
+    record ClientBusinessDetailsResult(
+            List<ClientBusinessDetailItem> items,
+            long totalCount,
+            int limit,
+            boolean truncated
+    ) {
+    }
 }

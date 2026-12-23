@@ -5,6 +5,8 @@ import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingType;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -72,4 +74,8 @@ public class MeetingDashboardRequest {
 
     @Size(max = 50, message = "SC employee IDs filter cannot exceed 50 items.")
     private List<Long> scEmployeeIds;
+
+    @Min(value = 1, message = "Client business details limit must be at least 1.")
+    @Max(value = 100, message = "Client business details limit cannot exceed 100.")
+    private Integer clientBusinessLimit;
 }

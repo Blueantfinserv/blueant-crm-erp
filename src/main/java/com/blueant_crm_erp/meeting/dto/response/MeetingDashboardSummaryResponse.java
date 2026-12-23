@@ -8,6 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Getter
@@ -68,6 +69,94 @@ public class MeetingDashboardSummaryResponse {
     @Schema(description = "Overall combined RM_TL hierarchy totals across RM_TL own + reporting RM + reporting SC without double counting (RM_TL summary only).")
     private RoleHierarchyGroupSummary overallHierarchyMetrics;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Aggregated client metrics for directly reporting RELATIONSHIP_MANAGER members (RM_TL only).")
+    private ClientPortfolioMetrics rmTeamClientMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Aggregated client metrics for directly reporting SALES_COORDINATOR members (RM_TL only).")
+    private ClientPortfolioMetrics scTeamClientMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Combined client metrics across authorized RM + SC members without double counting (RM_TL only).")
+    private ClientPortfolioMetrics combinedTeamClientMetrics;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Consolidated RM_TL Executive Summary scoped strictly to active directly reporting RM + SC members (RM_TL only).")
+    private RmTlExecutiveSummary executiveSummary;
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RmTlExecutiveSummary {
+        private int activeRmCount;
+        private int activeScCount;
+
+        // Leads & Conversions (RM + SC)
+        private long totalLeads;
+        private long totalAssignedLeads;
+        @Schema(description = "All-time Lead -> CONVERTED events attributed via leads.converted_sales_person_id "
+                + "(converted_at IS NOT NULL AND is_deleted = 0). Monthly conversion metrics remain in teamMetrics.conversions.")
+        private long totalLeadConversions;
+        private double leadConversionRate;
+        private long newLeads;
+        private long callingLeads;
+        private long followupPendingLeads;
+        private long meetingScheduledLeads;
+        private long meetingCompletedLeads;
+        private long convertedStatusLeads;
+
+        // Clients (RM + SC, RM_TL owns zero clients)
+        private long totalClients;
+        private long crmAssignedClients;
+        private long leadConvertedClients;
+        private long activeClients;
+        private long inactiveClients;
+        private long suspendedClients;
+
+        // Lead Meetings (RM + SC)
+        private long totalLeadMeetings;
+        private long scheduledLeadMeetings;
+        private long completedLeadMeetings;
+        private long notConductedLeadMeetings;
+        private long leadMeetingUpdates;
+
+        // Client Meetings & Verification (RM + SC clients)
+        @Schema(description = "Client meeting count filtered by optional request fromDate/toDate (cm.meeting_date) and meetingModes.")
+        private long totalClientMeetings;
+        private long scheduledClientMeetings;
+        private long completedClientMeetings;
+        private long notConductedClientMeetings;
+        private long pendingVerificationClientMeetings;
+        private long verifiedClientMeetings;
+        private long rejectedClientMeetings;
+        private long clarificationClientMeetings;
+
+        // Verified Business Generated (RM + SC clients)
+        @Schema(description = "Verified business generated (INR) anchored on cm.meeting_date for current VERIFIED client_meeting_verifications; "
+                + "filtered by optional request fromDate/toDate and meetingModes.")
+        private BigDecimal totalBusinessGenerated;
+        @Schema(description = "Fixed current IST day verified business generated (cm.meeting_date = today).")
+        private BigDecimal businessGeneratedToday;
+        @Schema(description = "Fixed current IST week verified business generated (cm.meeting_date within current week).")
+        private BigDecimal businessGeneratedThisWeek;
+        @Schema(description = "Fixed current IST month verified business generated (cm.meeting_date within current month).")
+        private BigDecimal businessGeneratedThisMonth;
+        @Schema(description = "Fixed previous IST month verified business generated (cm.meeting_date within previous month).")
+        private BigDecimal businessGeneratedLastMonth;
+
+        // Operational Workload & Follow-ups (RM + SC)
+        private long pendingLeadFollowups;
+        private long overdueLeadFollowups;
+        private long pendingLeadTasks;
+        private long todaysLeadTasks;
+        private long pendingClientFollowups;
+        private long overdueClientFollowups;
+        private long pendingClientMeetings;
+    }
+
     @Getter
     @Setter
     @Builder
@@ -78,6 +167,8 @@ public class MeetingDashboardSummaryResponse {
         private int memberCount;
         private OwnMeetingMetrics meetingMetrics;
         private SalesScopeDashboardMetrics dashboardMetrics;
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private ClientPortfolioMetrics clientPortfolioMetrics;
     }
 
     @Getter

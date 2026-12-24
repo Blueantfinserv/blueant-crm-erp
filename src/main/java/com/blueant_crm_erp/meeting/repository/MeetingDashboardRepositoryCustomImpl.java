@@ -1,6 +1,7 @@
 package com.blueant_crm_erp.meeting.repository;
 
 import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
+import com.blueant_crm_erp.client.enums.ClientPaymentStatus;
 import com.blueant_crm_erp.client.enums.ClientStatus;
 import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.lead.enums.LeadPriority;
@@ -30,6 +31,7 @@ import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.entity.MeetingVerification;
+import com.blueant_crm_erp.meeting.enums.MeetingConductStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingType;
@@ -66,12 +68,14 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -2703,6 +2707,259 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         return "ORDER BY " + String.join(", ", clauses);
     }
 
+    @Override
+    public Optional<Client360CoreRow> findClient360Core(Long clientId) {
+        if (clientId == null) {
+            return Optional.empty();
+        }
+        String sql = "SELECT "
+                + "c.id, c.lead_id, c.client_code, c.client_name, c.client_status, "
+                + "c.mobile_number, c.alternate_mobile_number, c.email, c.speciality, c.location, "
+                + "c.clinic_address, c.pan_number, c.city, c.state, c.pin_code, "
+                + "c.client_since, c.client_source, c.source_description, c.created_by_role, "
+                + "c.application_mode, c.application_received_date, "
+                + "c.investment_type, c.amc, c.scheme, "
+                + "c.first_investment_amount, c.expected_max_sip, "
+                + "c.investwell_id, c.client_report_date, "
+                + "c.payment_status, c.payment_amount, c.payment_date, c.payment_reference, "
+                + "c.next_followup_date, c.best_time_to_meet, c.remarks, c.is_deleted, "
+                + "c.sales_person_id, sp.employee_code AS sp_code, "
+                + "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS sp_name, "
+                + "r.code AS sp_role, "
+                + "c.assignment_date, c.assigned_at, "
+                + "c.created_at, c.created_by, c.updated_at, c.updated_by "
+                + "FROM clients c "
+                + "LEFT JOIN users sp ON sp.id = c.sales_person_id "
+                + "LEFT JOIN roles r ON r.id = sp.role_id "
+                + "WHERE c.id = :clientId";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("clientId", clientId);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        Object[] row = rows.get(0);
+        return Optional.of(new Client360CoreRow(
+                toNullableLong(row[0]),
+                toNullableLong(row[1]),
+                asString(row[2]),
+                asString(row[3]),
+                parseEnum(ClientStatus.class, row[4]),
+                asString(row[5]),
+                asString(row[6]),
+                asString(row[7]),
+                asString(row[8]),
+                asString(row[9]),
+                asString(row[10]),
+                asString(row[11]),
+                asString(row[12]),
+                asString(row[13]),
+                asString(row[14]),
+                toLocalDate(row[15]),
+                asString(row[16]),
+                asString(row[17]),
+                asString(row[18]),
+                asString(row[19]),
+                toLocalDate(row[20]),
+                asString(row[21]),
+                asString(row[22]),
+                asString(row[23]),
+                toNullableBigDecimal(row[24]),
+                toNullableBigDecimal(row[25]),
+                asString(row[26]),
+                toLocalDate(row[27]),
+                parseEnum(ClientPaymentStatus.class, row[28]),
+                toNullableBigDecimal(row[29]),
+                toLocalDate(row[30]),
+                asString(row[31]),
+                toLocalDate(row[32]),
+                asString(row[33]),
+                asString(row[34]),
+                toBoolean(row[35]),
+                toNullableLong(row[36]),
+                asString(row[37]),
+                normalizeBlankToNull(asString(row[38])),
+                SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[39])),
+                toLocalDate(row[40]),
+                toLocalDateTime(row[41]),
+                toLocalDateTime(row[42]),
+                asString(row[43]),
+                toLocalDateTime(row[44]),
+                asString(row[45])
+        ));
+    }
+
+    @Override
+    public List<Client360MeetingRow> findClient360Meetings(Long clientId) {
+        String sql = "SELECT "
+                + "cm.id, cm.meeting_code, cm.meeting_sequence, "
+                + "cm.meeting_date, cm.meeting_time, "
+                + "cm.meeting_mode, cm.meeting_location, "
+                + "cm.meeting_status, cm.meeting_conducted, cm.client_meeting_status, "
+                + "cm.alone_with, cm.person_name, cm.position, "
+                + "cm.business_generated, cm.business_types, cm.remarks, "
+                + "cm.other_info_notes, cm.client_requirements, cm.preferred_investment_service, "
+                + "cm.next_plan_date, cm.next_plan_time, cm.verified_by_pc, "
+                + "emp.id AS emp_id, emp.employee_code AS emp_code, "
+                + "TRIM(CONCAT(COALESCE(emp.first_name, ''), ' ', COALESCE(emp.last_name, ''))) AS emp_name, "
+                + "er.code AS emp_role, "
+                + "cm.created_at, cm.created_by, cm.updated_at, cm.updated_by "
+                + "FROM client_meetings cm "
+                + "LEFT JOIN users emp ON emp.id = cm.assigned_employee_id "
+                + "LEFT JOIN roles er ON er.id = emp.role_id "
+                + "WHERE cm.client_id = :clientId "
+                + "  AND cm.is_deleted = 0 "
+                + "ORDER BY cm.meeting_sequence DESC, cm.id DESC";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("clientId", clientId);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        List<Client360MeetingRow> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            result.add(new Client360MeetingRow(
+                    toNullableLong(row[0]),
+                    asString(row[1]),
+                    toNullableInteger(row[2]),
+                    toLocalDate(row[3]),
+                    toLocalTime(row[4]),
+                    parseEnum(MeetingMode.class, row[5]),
+                    asString(row[6]),
+                    parseEnum(MeetingStatus.class, row[7]),
+                    parseEnum(MeetingConductStatus.class, row[8]),
+                    asString(row[9]),
+                    asString(row[10]),
+                    asString(row[11]),
+                    asString(row[12]),
+                    asString(row[13]),
+                    asString(row[14]),
+                    asString(row[15]),
+                    asString(row[16]),
+                    asString(row[17]),
+                    asString(row[18]),
+                    toLocalDate(row[19]),
+                    toLocalTime(row[20]),
+                    toBoolean(row[21]),
+                    toNullableLong(row[22]),
+                    asString(row[23]),
+                    normalizeBlankToNull(asString(row[24])),
+                    SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[25])),
+                    toLocalDateTime(row[26]),
+                    asString(row[27]),
+                    toLocalDateTime(row[28]),
+                    asString(row[29])
+            ));
+        }
+        return result;
+    }
+
+    @Override
+    public List<Client360VerificationRow> findClient360Verifications(Long clientId) {
+        String sql = "SELECT "
+                + "cmv.id, cmv.client_meeting_id, cm.meeting_code, "
+                + "cmv.attempt_number, cmv.is_current, cmv.verification_status, "
+                + "cmv.verified_by, cmv.verified_at, cmv.rejection_reason, "
+                + "cmv.new_meeting_date, cmv.meeting_time, "
+                + "cmv.blueant_app_used, cmv.alone_with, cmv.person_name, cmv.position, "
+                + "cmv.business_generated, cmv.investment_type, cmv.business_types, "
+                + "cmv.investment_amount, cmv.remarks, cm.remarks AS meeting_remarks, "
+                + "cmv.next_followup_date, cm.next_plan_date, cm.next_plan_time, "
+                + "cmv.created_at, cmv.created_by, "
+                + "cm.meeting_sequence, cm.meeting_mode, cm.meeting_date, "
+                + "cm.meeting_time AS meeting_time_of_day, cm.meeting_location, "
+                + "cm.meeting_conducted, cm.client_meeting_status, "
+                + "emp.id AS emp_id, emp.employee_code AS emp_code, "
+                + "TRIM(CONCAT(COALESCE(emp.first_name, ''), ' ', COALESCE(emp.last_name, ''))) AS emp_name, "
+                + "er.code AS emp_role "
+                + "FROM client_meeting_verifications cmv "
+                + "INNER JOIN client_meetings cm ON cm.id = cmv.client_meeting_id "
+                + "LEFT JOIN users emp ON emp.id = cm.assigned_employee_id "
+                + "LEFT JOIN roles er ON er.id = emp.role_id "
+                + "WHERE cm.client_id = :clientId "
+                + "  AND cm.is_deleted = 0 "
+                + "  AND cmv.is_deleted = 0 "
+                + "ORDER BY cm.meeting_sequence DESC, cm.id DESC, cmv.attempt_number DESC, cmv.id DESC";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("clientId", clientId);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        List<Client360VerificationRow> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            result.add(new Client360VerificationRow(
+                    toNullableLong(row[0]),
+                    toNullableLong(row[1]),
+                    asString(row[2]),
+                    toNullableInteger(row[3]),
+                    toBoolean(row[4]),
+                    parseEnum(VerificationStatus.class, row[5]),
+                    asString(row[6]),
+                    toLocalDateTime(row[7]),
+                    asString(row[8]),
+                    toLocalDate(row[9]),
+                    toLocalTime(row[10]),
+                    asString(row[11]),
+                    asString(row[12]),
+                    asString(row[13]),
+                    asString(row[14]),
+                    asString(row[15]),
+                    asString(row[16]),
+                    asString(row[17]),
+                    toNullableBigDecimal(row[18]),
+                    asString(row[19]),
+                    asString(row[20]),
+                    toLocalDate(row[21]),
+                    toLocalDate(row[22]),
+                    toLocalTime(row[23]),
+                    toLocalDateTime(row[24]),
+                    asString(row[25]),
+                    toNullableInteger(row[26]),
+                    parseEnum(MeetingMode.class, row[27]),
+                    toLocalDate(row[28]),
+                    toLocalTime(row[29]),
+                    asString(row[30]),
+                    parseEnum(MeetingConductStatus.class, row[31]),
+                    asString(row[32]),
+                    toNullableLong(row[33]),
+                    asString(row[34]),
+                    normalizeBlankToNull(asString(row[35])),
+                    SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[36]))
+            ));
+        }
+        return result;
+    }
+
+    @Override
+    public List<Client360BusinessItemRow> findClient360BusinessItems(Collection<Long> verificationIds) {
+        if (verificationIds == null || verificationIds.isEmpty()) {
+            return List.of();
+        }
+        String sql = "SELECT bi.client_meeting_verification_id, bi.business_type, bi.amount "
+                + "FROM client_meeting_verification_business_items bi "
+                + "WHERE bi.client_meeting_verification_id IN (:verificationIds) "
+                + "ORDER BY bi.id ASC";
+
+        Query query = entityManager.createNativeQuery(sql);
+        query.setParameter("verificationIds", verificationIds);
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = query.getResultList();
+        List<Client360BusinessItemRow> result = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            result.add(new Client360BusinessItemRow(
+                    toNullableLong(row[0]),
+                    asString(row[1]),
+                    toNullableBigDecimal(row[2])
+            ));
+        }
+        return result;
+    }
+
     private String buildDateRangeCondition(
             String columnExpr,
             String fromParam,
@@ -2730,5 +2987,32 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
             return bd.setScale(2, RoundingMode.HALF_UP);
         }
         return new BigDecimal(val.toString()).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal toNullableBigDecimal(Object val) {
+        if (val == null) {
+            return null;
+        }
+        if (val instanceof BigDecimal bd) {
+            return bd.setScale(2, RoundingMode.HALF_UP);
+        }
+        return new BigDecimal(val.toString()).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private boolean toBoolean(Object val) {
+        if (val == null) {
+            return false;
+        }
+        if (val instanceof Boolean b) {
+            return b;
+        }
+        if (val instanceof Number n) {
+            return n.longValue() != 0L;
+        }
+        if (val instanceof byte[] bytes) {
+            return bytes.length > 0 && bytes[0] != 0;
+        }
+        String s = val.toString().trim();
+        return "true".equalsIgnoreCase(s) || "1".equals(s);
     }
 }

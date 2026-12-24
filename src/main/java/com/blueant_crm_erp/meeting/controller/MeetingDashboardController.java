@@ -6,6 +6,7 @@ import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownReque
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
@@ -13,6 +14,7 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.service.MeetingDashboardService;
@@ -132,5 +134,18 @@ public class MeetingDashboardController {
             @Valid @RequestBody(required = false) WeeklyMeetingProspectDrilldownRequest request,
             Pageable pageable) {
         return ApiResponse.success(meetingDashboardService.getWeeklyConductedProspects(request, pageable));
+    }
+
+    @PreAuthorize("hasRole('RM_TL')")
+    @PostMapping("/clients")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(
+            summary = "Get paginated clients owned by directly reporting RM and SC hierarchy (RM_TL only)",
+            description = "Returns read-only paginated non-deleted clients owned via clients.sales_person_id "
+                    + "across the authenticated RM_TL's active directly reporting RMs and SCs, including "
+                    + "CRM-assigned clients with lead_id IS NULL while strictly excluding RM_TL's own clients.")
+    public ApiResponse<PageResponse<RmTlClientDrilldownItemResponse>> getRmTlDashboardClients(
+            @Valid @RequestBody(required = false) RmTlClientDrilldownRequest request) {
+        return ApiResponse.success(meetingDashboardService.getRmTlDashboardClients(request));
     }
 }

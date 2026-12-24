@@ -5,6 +5,7 @@ import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownReque
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
@@ -12,6 +13,7 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import org.springframework.data.domain.Pageable;
@@ -46,4 +48,7 @@ public interface MeetingDashboardService {
     PageResponse<WeeklyMeetingProspectItemResponse> getWeeklyConductedProspects(
             WeeklyMeetingProspectDrilldownRequest request,
             Pageable pageable);
+
+    PageResponse<RmTlClientDrilldownItemResponse> getRmTlDashboardClients(
+            RmTlClientDrilldownRequest request);
 }

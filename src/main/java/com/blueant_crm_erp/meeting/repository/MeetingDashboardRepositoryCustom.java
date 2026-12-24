@@ -11,11 +11,13 @@ import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownReque
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -153,4 +155,10 @@ public interface MeetingDashboardRepositoryCustom {
             boolean truncated
     ) {
     }
+
+    Page<RmTlClientDrilldownItemResponse> findRmTlDashboardClients(
+            Set<Long> scopedEmployeeIds,
+            RmTlClientDrilldownRequest request,
+            Pageable pageable
+    );
 }

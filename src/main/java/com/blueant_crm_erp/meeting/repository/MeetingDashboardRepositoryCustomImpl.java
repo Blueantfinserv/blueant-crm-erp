@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.meeting.repository;
 
+import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
 import com.blueant_crm_erp.client.enums.ClientStatus;
 import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.lead.enums.LeadPriority;
@@ -19,11 +20,13 @@ import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest.TaskS
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest.TaskType;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest.ProspectBucket;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.entity.MeetingVerification;
@@ -2557,6 +2560,147 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     .build());
         }
         return new ClientBusinessDetailsResult(result, totalCount, effectiveLimit, totalCount > effectiveLimit);
+    }
+
+    @Override
+    public Page<RmTlClientDrilldownItemResponse> findRmTlDashboardClients(
+            Set<Long> scopedEmployeeIds,
+            RmTlClientDrilldownRequest request,
+            Pageable pageable) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
+            return new PageImpl<>(List.of(), pageable, 0);
+        }
+
+        RmTlClientDrilldownRequest req = request != null ? request : new RmTlClientDrilldownRequest();
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("clientScopedIds", scopedEmployeeIds);
+
+        StringBuilder fromWhere = new StringBuilder();
+        fromWhere.append("FROM clients c ")
+                .append("INNER JOIN users sp ON sp.id = c.sales_person_id ")
+                .append("LEFT JOIN roles r ON r.id = sp.role_id ")
+                .append("WHERE c.is_deleted = 0 ")
+                .append("AND c.sales_person_id IN (:clientScopedIds) ");
+
+        if (req.getClientStatus() != null) {
+            params.put("clientStatus", req.getClientStatus().name());
+            fromWhere.append("AND c.client_status = :clientStatus ");
+        }
+
+        if (StringUtils.hasText(req.getSearch())) {
+            String trimmedSearch = req.getSearch().trim();
+            String kw = escapeLikeBangLower(trimmedSearch);
+            params.put("clientKw", kw);
+            if (trimmedSearch.matches("\\d{1,18}")) {
+                params.put("exactClientId", Long.parseLong(trimmedSearch));
+                fromWhere.append("AND (c.id = :exactClientId ")
+                        .append("OR LOWER(c.client_code) LIKE :clientKw ESCAPE '!' ")
+                        .append("OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!') ");
+            } else {
+                fromWhere.append("AND (LOWER(c.client_code) LIKE :clientKw ESCAPE '!' ")
+                        .append("OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!') ");
+            }
+        }
+
+        String countSql = "SELECT COUNT(c.id) " + fromWhere;
+        Query countQuery = entityManager.createNativeQuery(countSql);
+        bindParameters(countQuery, params);
+        long total = toLong(countQuery.getSingleResult());
+        if (total == 0L || pageable.getOffset() >= total) {
+            return new PageImpl<>(List.of(), pageable, total);
+        }
+
+        String orderByClause = buildRmTlClientOrderBy(pageable.getSort());
+        String dataSql = "SELECT c.id, c.client_code, c.client_name, c.client_status, "
+                + "sp.id AS owner_id, "
+                + "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS owner_name, "
+                + "r.code AS role_code, "
+                + "c.assignment_date "
+                + fromWhere + orderByClause;
+
+        Query dataQuery = entityManager.createNativeQuery(dataSql);
+        bindParameters(dataQuery, params);
+        dataQuery.setFirstResult((int) pageable.getOffset());
+        dataQuery.setMaxResults(pageable.getPageSize());
+
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = dataQuery.getResultList();
+        List<RmTlClientDrilldownItemResponse> content = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            Long ownerId = toNullableLong(row[4]);
+            String ownerName = normalizeBlankToNull(asString(row[5]));
+            String roleCode = SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[6]));
+
+            Long currentRmId = null;
+            String currentRmName = null;
+            Long currentScId = null;
+            String currentScName = null;
+            if (BootstrapConstants.ROLE_RELATIONSHIP_MANAGER.equals(roleCode)) {
+                currentRmId = ownerId;
+                currentRmName = ownerName;
+            } else if (BootstrapConstants.ROLE_SALES_COORDINATOR.equals(roleCode)) {
+                currentScId = ownerId;
+                currentScName = ownerName;
+            }
+
+            content.add(RmTlClientDrilldownItemResponse.builder()
+                    .clientId(toNullableLong(row[0]))
+                    .clientCode(asString(row[1]))
+                    .clientName(asString(row[2]))
+                    .clientStatus(parseEnum(ClientStatus.class, row[3]))
+                    .currentRmId(currentRmId)
+                    .currentRmName(currentRmName)
+                    .currentScId(currentScId)
+                    .currentScName(currentScName)
+                    .assignmentDate(toLocalDate(row[7]))
+                    .build());
+        }
+        return new PageImpl<>(content, pageable, total);
+    }
+
+    private String buildRmTlClientOrderBy(Sort sort) {
+        if (sort == null || sort.isUnsorted()) {
+            return "ORDER BY c.id DESC";
+        }
+        String normalizedRoleExpr = "UPPER(REPLACE(COALESCE(r.code, ''), 'ROLE_', ''))";
+        String ownerFullNameExpr = "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, '')))";
+        String currentRmNameExpr = "CASE WHEN " + normalizedRoleExpr + " = '"
+                + BootstrapConstants.ROLE_RELATIONSHIP_MANAGER
+                + "' THEN " + ownerFullNameExpr + " ELSE NULL END";
+        String currentScNameExpr = "CASE WHEN " + normalizedRoleExpr + " = '"
+                + BootstrapConstants.ROLE_SALES_COORDINATOR
+                + "' THEN " + ownerFullNameExpr + " ELSE NULL END";
+
+        List<String> clauses = new ArrayList<>();
+        boolean hasId = false;
+        for (Sort.Order order : sort) {
+            String dir = order.isAscending() ? "ASC" : "DESC";
+            String prop = order.getProperty();
+            if ("id".equals(prop) || "clientId".equals(prop)) {
+                clauses.add("c.id " + dir);
+                hasId = true;
+            } else if ("assignmentDate".equals(prop)) {
+                clauses.add("(c.assignment_date IS NULL) ASC, c.assignment_date " + dir);
+            } else if ("currentRmName".equals(prop)) {
+                clauses.add("((" + currentRmNameExpr + ") IS NULL) ASC, (" + currentRmNameExpr + ") " + dir);
+            } else if ("currentScName".equals(prop)) {
+                clauses.add("((" + currentScNameExpr + ") IS NULL) ASC, (" + currentScNameExpr + ") " + dir);
+            } else if ("ownerName".equals(prop)) {
+                clauses.add("(" + ownerFullNameExpr + ") " + dir);
+            } else {
+                String expr = switch (prop) {
+                    case "clientCode" -> "c.client_code " + dir;
+                    case "clientName" -> "c.client_name " + dir;
+                    case "clientStatus" -> "c.client_status " + dir;
+                    default -> throw new BadRequestException("Unsupported client sort property: " + prop);
+                };
+                clauses.add(expr);
+            }
+        }
+        if (!hasId) {
+            clauses.add("c.id DESC");
+        }
+        return "ORDER BY " + String.join(", ", clauses);
     }
 
     private String buildDateRangeCondition(

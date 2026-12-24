@@ -1,6 +1,10 @@
 package com.blueant_crm_erp.meeting.service.impl;
 
 import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
+import com.blueant_crm_erp.client.dto.ClientBusinessItemDto;
+import com.blueant_crm_erp.client.dto.response.ClientMeetingVerificationResponse;
+import com.blueant_crm_erp.client.enums.PcBusinessType;
+import com.blueant_crm_erp.client.exception.ClientNotFoundException;
 import com.blueant_crm_erp.common.dto.response.PageResponse;
 import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeClientMetricsProjection;
@@ -30,11 +34,24 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.AssignmentSection;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.AuditSection;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.BusinessItemBreakdownItem;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.BusinessSummarySection;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.ClientMeetingItem;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.ClientProfileSection;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.InvestmentTypeBreakdownItem;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
+import com.blueant_crm_erp.meeting.enums.SalesRole;
 import com.blueant_crm_erp.meeting.mapper.MeetingMapper;
+import com.blueant_crm_erp.meeting.repository.MeetingDashboardRepositoryCustom.Client360BusinessItemRow;
+import com.blueant_crm_erp.meeting.repository.MeetingDashboardRepositoryCustom.Client360CoreRow;
+import com.blueant_crm_erp.meeting.repository.MeetingDashboardRepositoryCustom.Client360MeetingRow;
+import com.blueant_crm_erp.meeting.repository.MeetingDashboardRepositoryCustom.Client360VerificationRow;
 import com.blueant_crm_erp.meeting.repository.MeetingDashboardRepositoryCustom.ClientBusinessDetailsResult;
 import com.blueant_crm_erp.meeting.repository.MeetingRepository;
 import com.blueant_crm_erp.meeting.service.MeetingDashboardService;
@@ -44,6 +61,7 @@ import com.blueant_crm_erp.meeting.specification.MeetingSearchSpecification;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardCriteria;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardDateUtil;
 import com.blueant_crm_erp.meeting.specification.SalesDashboardDateUtil.WeekWindow;
+import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
 import com.blueant_crm_erp.user.dto.projection.HierarchyMemberProjection;
 import com.blueant_crm_erp.util.date.DateTimeUtil;
 import com.blueant_crm_erp.util.meeting.MeetingSearchCriteriaHelper;
@@ -65,6 +83,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -913,6 +932,420 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             return Sort.by(direction, "clientId");
         }
         return Sort.by(direction, normalizedSortBy).and(Sort.by(Sort.Direction.DESC, "clientId"));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public RmTlClient360Response getRmTlClient360(Long clientId, LocalDate fromDate, LocalDate toDate) {
+        long startMs = System.currentTimeMillis();
+        if (clientId == null || clientId <= 0) {
+            throw new BadRequestException("Client ID must be a positive number.");
+        }
+        MeetingSearchCriteriaHelper.validateDateRange(fromDate, toDate, "meetingDate");
+
+        ResolvedHierarchyScope scope = scopeResolver.resolveScope(
+                null, null, null, null, null, null, null, null
+        );
+        if (!scope.isRmTlCaller()) {
+            throw new AccessDeniedException(
+                    "Only authenticated RM_TL users are authorized to view Client 360."
+            );
+        }
+
+        Set<Long> authorizedRmScIds = resolveRmScMemberIds(scope);
+        Client360CoreRow core = meetingRepository.findClient360Core(clientId)
+                .filter(c -> !c.deleted())
+                .orElseThrow(() -> new ClientNotFoundException("Client not found with ID: " + clientId));
+
+        if (core.currentOwnerEmployeeId() == null || !authorizedRmScIds.contains(core.currentOwnerEmployeeId())) {
+            log.warn("RM_TL Client 360 cross-hierarchy access denied: callerId={}, clientId={}, ownerId={}",
+                    scope.caller().id(), clientId, core.currentOwnerEmployeeId());
+            throw new AccessDeniedException("You are not authorized to access Client 360 for ID: " + clientId);
+        }
+
+        List<Client360MeetingRow> meetingRows = meetingRepository.findClient360Meetings(clientId);
+        List<Client360VerificationRow> verifRows = meetingRows.isEmpty()
+                ? List.of()
+                : meetingRepository.findClient360Verifications(clientId);
+
+        Map<Long, List<Client360BusinessItemRow>> dbItemsByVerifId = new LinkedHashMap<>();
+        if (!verifRows.isEmpty()) {
+            List<Long> verifIds = verifRows.stream().map(Client360VerificationRow::id).toList();
+            for (Client360BusinessItemRow item : meetingRepository.findClient360BusinessItems(verifIds)) {
+                dbItemsByVerifId.computeIfAbsent(item.verificationId(), k -> new ArrayList<>()).add(item);
+            }
+        }
+
+        // Latest current verification per meeting (rows ordered attempt DESC, id DESC -> first isCurrent wins = MAX(id))
+        Map<Long, Client360VerificationRow> currentVerifByMeetingId = new LinkedHashMap<>();
+        for (Client360VerificationRow v : verifRows) {
+            if (v.isCurrent() && !currentVerifByMeetingId.containsKey(v.clientMeetingId())) {
+                currentVerifByMeetingId.put(v.clientMeetingId(), v);
+            }
+        }
+
+        // Aggregate financial summary strictly from current VERIFIED + businessGenerated=YES records (1 per meeting)
+        BigDecimal totalVerifiedBusiness = BigDecimal.ZERO;
+        long businessGeneratingMeetings = 0L;
+        LocalDate firstBusinessDate = null;
+        LocalDate lastBusinessDate = null;
+
+        Map<String, InvestmentTypeAccumulator> invTypeAccMap = new LinkedHashMap<>();
+        Map<String, BusinessItemAccumulator> itemAccMap = new LinkedHashMap<>();
+
+        for (Client360VerificationRow v : currentVerifByMeetingId.values()) {
+            if (v.verificationStatus() != VerificationStatus.VERIFIED) {
+                continue;
+            }
+            if (v.businessGenerated() == null || !"YES".equalsIgnoreCase(v.businessGenerated().trim())) {
+                continue;
+            }
+            LocalDate mDate = v.meetingDate();
+            if (fromDate != null && (mDate == null || mDate.isBefore(fromDate))) {
+                continue;
+            }
+            if (toDate != null && (mDate == null || mDate.isAfter(toDate))) {
+                continue;
+            }
+
+            businessGeneratingMeetings++;
+            if (mDate != null) {
+                if (firstBusinessDate == null || mDate.isBefore(firstBusinessDate)) {
+                    firstBusinessDate = mDate;
+                }
+                if (lastBusinessDate == null || mDate.isAfter(lastBusinessDate)) {
+                    lastBusinessDate = mDate;
+                }
+            }
+
+            List<Client360BusinessItemRow> dbItems = dbItemsByVerifId.getOrDefault(v.id(), List.of());
+            BigDecimal itemsPositiveSum = BigDecimal.ZERO;
+            for (Client360BusinessItemRow item : dbItems) {
+                if (item.amount() != null && item.amount().compareTo(BigDecimal.ZERO) > 0) {
+                    itemsPositiveSum = itemsPositiveSum.add(item.amount());
+                }
+            }
+
+            // Never double-count investmentAmount + businessItems
+            BigDecimal meetingAmount;
+            if (v.investmentAmount() != null) {
+                meetingAmount = v.investmentAmount().compareTo(BigDecimal.ZERO) > 0
+                        ? v.investmentAmount()
+                        : BigDecimal.ZERO;
+            } else {
+                meetingAmount = itemsPositiveSum;
+            }
+            totalVerifiedBusiness = totalVerifiedBusiness.add(meetingAmount);
+
+            String invKey = (v.investmentType() != null && !v.investmentType().isBlank())
+                    ? v.investmentType().trim()
+                    : "UNSPECIFIED";
+            InvestmentTypeAccumulator invAcc = invTypeAccMap.computeIfAbsent(invKey, k -> new InvestmentTypeAccumulator());
+            invAcc.meetingCount++;
+            invAcc.totalAmount = invAcc.totalAmount.add(meetingAmount);
+
+            if (!dbItems.isEmpty()) {
+                for (Client360BusinessItemRow item : dbItems) {
+                    String normType = PcBusinessType.normalize(item.businessType());
+                    BusinessItemAccumulator itemAcc = itemAccMap.computeIfAbsent(normType, BusinessItemAccumulator::new);
+                    itemAcc.itemCount++;
+                    if (item.amount() != null && item.amount().compareTo(BigDecimal.ZERO) > 0) {
+                        itemAcc.totalAmount = itemAcc.totalAmount.add(item.amount());
+                    }
+                }
+            } else if (v.businessTypes() != null || v.investmentType() != null) {
+                List<String> types = parseCommaSeparatedTypes(
+                        v.businessTypes() != null ? v.businessTypes() : v.investmentType());
+                long monetaryCount = types.stream()
+                        .map(PcBusinessType::normalize)
+                        .filter(PcBusinessType::isMonetary)
+                        .count();
+                for (String rawType : types) {
+                    String normType = PcBusinessType.normalize(rawType);
+                    BusinessItemAccumulator itemAcc = itemAccMap.computeIfAbsent(normType, BusinessItemAccumulator::new);
+                    itemAcc.itemCount++;
+                    if (PcBusinessType.isMonetary(normType)
+                            && monetaryCount == 1
+                            && v.investmentAmount() != null
+                            && v.investmentAmount().compareTo(BigDecimal.ZERO) > 0) {
+                        itemAcc.totalAmount = itemAcc.totalAmount.add(v.investmentAmount());
+                    }
+                }
+            }
+        }
+
+        List<InvestmentTypeBreakdownItem> investmentTypeBreakdown = invTypeAccMap.entrySet().stream()
+                .map(e -> InvestmentTypeBreakdownItem.builder()
+                        .investmentType(e.getKey())
+                        .meetingCount(e.getValue().meetingCount)
+                        .totalAmount(scaled(e.getValue().totalAmount))
+                        .build())
+                .toList();
+
+        List<BusinessItemBreakdownItem> businessItemBreakdown = itemAccMap.values().stream()
+                .map(a -> BusinessItemBreakdownItem.builder()
+                        .businessType(a.businessType)
+                        .displayName(PcBusinessType.getDisplayName(a.businessType))
+                        .itemCount(a.itemCount)
+                        .totalAmount(scaled(a.totalAmount))
+                        .build())
+                .toList();
+
+        String ownerRole = core.currentOwnerRoleCode() != null ? core.currentOwnerRoleCode() : "";
+        boolean isRmOwner = BootstrapConstants.ROLE_RELATIONSHIP_MANAGER.equals(ownerRole);
+        boolean isScOwner = BootstrapConstants.ROLE_SALES_COORDINATOR.equals(ownerRole);
+
+        List<ClientMeetingItem> meetings = meetingRows.stream()
+                .map(m -> {
+                    Client360VerificationRow curVerif = currentVerifByMeetingId.get(m.id());
+                    LocalDate resolvedFollowup = m.nextPlanDate() != null
+                            ? m.nextPlanDate()
+                            : (curVerif != null ? curVerif.nextFollowupDate() : null);
+                    String mRole = (m.assignedEmployeeRoleCode() != null && !m.assignedEmployeeRoleCode().isEmpty())
+                            ? m.assignedEmployeeRoleCode()
+                            : null;
+                    return ClientMeetingItem.builder()
+                            .id(m.id())
+                            .meetingCode(m.meetingCode())
+                            .meetingNumber(m.meetingNumber())
+                            .meetingDate(m.meetingDate())
+                            .meetingTime(m.meetingTime())
+                            .meetingMode(m.meetingMode())
+                            .meetingLocation(m.meetingLocation())
+                            .meetingStatus(m.meetingStatus())
+                            .meetingConducted(m.meetingConducted())
+                            .clientMeetingStatus(m.clientMeetingStatus())
+                            .aloneWith(m.aloneWith())
+                            .personName(m.personName())
+                            .position(m.position())
+                            .businessGenerated(m.businessGenerated())
+                            .businessTypes(parseCommaSeparatedTypes(m.businessTypes()))
+                            .remarks(m.remarks())
+                            .otherInfoNotes(m.otherInfoNotes())
+                            .clientRequirements(m.clientRequirements())
+                            .preferredInvestmentService(m.preferredInvestmentService())
+                            .nextFollowupDate(resolvedFollowup)
+                            .nextPlanDate(m.nextPlanDate())
+                            .nextPlanTime(m.nextPlanTime())
+                            .verifiedByPc(m.verifiedByPc())
+                            .currentVerificationStatus(curVerif != null ? curVerif.verificationStatus() : null)
+                            .assignedEmployeeId(m.assignedEmployeeId())
+                            .assignedEmployeeCode(m.assignedEmployeeCode())
+                            .assignedEmployeeName(m.assignedEmployeeName())
+                            .assignedEmployeeRole(mRole)
+                            .createdAt(m.createdAt())
+                            .createdBy(m.createdBy())
+                            .updatedAt(m.updatedAt())
+                            .updatedBy(m.updatedBy())
+                            .build();
+                })
+                .toList();
+
+        List<ClientMeetingVerificationResponse> verificationHistory = verifRows.stream()
+                .map(v -> mapToClient360VerificationResponse(
+                        core, v, dbItemsByVerifId.getOrDefault(v.id(), List.of())))
+                .toList();
+
+        RmTlClient360Response response = RmTlClient360Response.builder()
+                .client(ClientProfileSection.builder()
+                        .clientId(core.clientId())
+                        .leadId(core.leadId())
+                        .clientOrigin(core.leadId() == null ? "CRM_ASSIGNED" : "LEAD_CONVERTED")
+                        .clientCode(core.clientCode())
+                        .clientName(core.clientName())
+                        .clientStatus(core.clientStatus())
+                        .mobileNumber(core.mobileNumber())
+                        .alternateMobileNumber(core.alternateMobileNumber())
+                        .email(core.email())
+                        .speciality(core.speciality())
+                        .location(core.location())
+                        .clinicAddress(core.clinicAddress())
+                        .panNumber(core.panNumber())
+                        .city(core.city())
+                        .state(core.state())
+                        .pinCode(core.pinCode())
+                        .clientSince(core.clientSince())
+                        .clientSource(core.clientSource())
+                        .sourceDescription(core.sourceDescription())
+                        .createdByRole(core.createdByRole())
+                        .applicationMode(core.applicationMode())
+                        .applicationReceivedDate(core.applicationReceivedDate())
+                        .investmentType(core.investmentType())
+                        .amc(core.amc())
+                        .scheme(core.scheme())
+                        .firstInvestmentAmount(core.firstInvestmentAmount())
+                        .expectedMaxSIP(core.expectedMaxSIP())
+                        .investwellId(core.investwellId())
+                        .clientReportDate(core.clientReportDate())
+                        .paymentStatus(core.paymentStatus())
+                        .paymentAmount(core.paymentAmount())
+                        .paymentDate(core.paymentDate())
+                        .paymentReference(core.paymentReference())
+                        .nextFollowupDate(core.nextFollowupDate())
+                        .bestTimeToMeet(core.bestTimeToMeet())
+                        .remarks(core.remarks())
+                        .build())
+                .assignment(AssignmentSection.builder()
+                        .currentOwnerEmployeeId(core.currentOwnerEmployeeId())
+                        .currentOwnerEmployeeCode(core.currentOwnerEmployeeCode())
+                        .currentOwnerName(core.currentOwnerName())
+                        .currentOwnerRole(ownerRole.isEmpty() ? null : ownerRole)
+                        .currentRmId(isRmOwner ? core.currentOwnerEmployeeId() : null)
+                        .currentRmCode(isRmOwner ? core.currentOwnerEmployeeCode() : null)
+                        .currentRmName(isRmOwner ? core.currentOwnerName() : null)
+                        .currentScId(isScOwner ? core.currentOwnerEmployeeId() : null)
+                        .currentScCode(isScOwner ? core.currentOwnerEmployeeCode() : null)
+                        .currentScName(isScOwner ? core.currentOwnerName() : null)
+                        .assignmentDate(core.assignmentDate())
+                        .assignedAt(core.assignedAt())
+                        .build())
+                .businessSummary(BusinessSummarySection.builder()
+                        .totalEligibleVerifiedBusiness(scaled(totalVerifiedBusiness))
+                        .businessGeneratingMeetingCount(businessGeneratingMeetings)
+                        .investmentTypeBreakdown(investmentTypeBreakdown)
+                        .businessItemBreakdown(businessItemBreakdown)
+                        .firstBusinessDate(firstBusinessDate)
+                        .lastBusinessDate(lastBusinessDate)
+                        .appliedFromDate(fromDate)
+                        .appliedToDate(toDate)
+                        .build())
+                .meetings(meetings)
+                .verificationHistory(verificationHistory)
+                .audit(AuditSection.builder()
+                        .createdAt(core.createdAt())
+                        .createdBy(core.createdBy())
+                        .updatedAt(core.updatedAt())
+                        .updatedBy(core.updatedBy())
+                        .build())
+                .build();
+
+        logDashboardTiming("client-360", scope, System.currentTimeMillis() - startMs);
+        return response;
+    }
+
+    private ClientMeetingVerificationResponse mapToClient360VerificationResponse(
+            Client360CoreRow core,
+            Client360VerificationRow v,
+            List<Client360BusinessItemRow> dbItems) {
+        List<ClientBusinessItemDto> businessItems;
+        if (dbItems != null && !dbItems.isEmpty()) {
+            businessItems = dbItems.stream()
+                    .map(item -> ClientBusinessItemDto.builder()
+                            .businessType(item.businessType())
+                            .displayName(PcBusinessType.getDisplayName(item.businessType()))
+                            .amount(item.amount())
+                            .build())
+                    .toList();
+        } else if (v.businessTypes() != null || v.investmentType() != null) {
+            List<String> types = parseCommaSeparatedTypes(
+                    v.businessTypes() != null ? v.businessTypes() : v.investmentType());
+            long monetaryCount = types.stream()
+                    .map(PcBusinessType::normalize)
+                    .filter(PcBusinessType::isMonetary)
+                    .count();
+            businessItems = types.stream()
+                    .map(t -> {
+                        String norm = PcBusinessType.normalize(t);
+                        return ClientBusinessItemDto.builder()
+                                .businessType(norm)
+                                .displayName(PcBusinessType.getDisplayName(norm))
+                                .amount(PcBusinessType.isMonetary(norm) && monetaryCount == 1 ? v.investmentAmount() : null)
+                                .build();
+                    })
+                    .toList();
+        } else {
+            businessItems = List.of();
+        }
+
+        LocalDate effectiveFollowupDate;
+        if (v.isCurrent()) {
+            effectiveFollowupDate = v.nextPlanDate() != null ? v.nextPlanDate() : v.nextFollowupDate();
+        } else {
+            effectiveFollowupDate = v.nextFollowupDate() != null ? v.nextFollowupDate() : v.nextPlanDate();
+        }
+
+        return ClientMeetingVerificationResponse.builder()
+                .id(v.id())
+                .clientMeetingId(v.clientMeetingId())
+                .meetingCode(v.meetingCode())
+                .attemptNumber(v.attemptNumber())
+                .isCurrent(v.isCurrent())
+                .verificationStatus(v.verificationStatus() != null ? v.verificationStatus().name() : null)
+                .verifiedBy(v.verifiedBy())
+                .verifiedAt(v.verifiedAt())
+                .rejectionReason(v.rejectionReason())
+                .newMeetingDate(v.newMeetingDate())
+                .meetingTime(v.meetingTime())
+                .blueantAppUsed(v.blueantAppUsed())
+                .aloneWith(v.aloneWith())
+                .personName(v.personName())
+                .position(v.position())
+                .businessGenerated(v.businessGenerated())
+                .investmentType(v.investmentType())
+                .businessTypes(parseCommaSeparatedTypes(
+                        v.businessTypes() != null ? v.businessTypes() : v.investmentType()))
+                .businessItems(businessItems)
+                .investmentAmount(v.investmentAmount())
+                .remarks(v.remarks())
+                .meetingRemarks(v.meetingRemarks())
+                .nextFollowupDate(effectiveFollowupDate)
+                .nextPlanDate(v.nextPlanDate())
+                .nextPlanTime(v.nextPlanTime())
+                .createdAt(v.createdAt())
+                .createdBy(v.createdBy())
+                .clientId(core.clientId())
+                .clientCode(core.clientCode())
+                .clientName(core.clientName())
+                .clientMobileNumber(core.mobileNumber())
+                .assignedEmployeeId(v.assignedEmployeeId())
+                .assignedEmployeeCode(v.assignedEmployeeCode())
+                .assignedEmployeeName(v.assignedEmployeeName())
+                .employeeRole(toSalesRole(v.assignedEmployeeRoleCode()))
+                .meetingNumber(v.meetingNumber())
+                .meetingMode(v.meetingMode() != null ? v.meetingMode().name() : null)
+                .meetingDate(v.meetingDate())
+                .meetingTimeOfDay(v.meetingTimeOfDay())
+                .meetingLocation(v.meetingLocation())
+                .meetingConducted(v.meetingConducted() != null ? v.meetingConducted().name() : null)
+                .clientMeetingStatus(v.clientMeetingStatus())
+                .build();
+    }
+
+    private List<String> parseCommaSeparatedTypes(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(raw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
+
+    private SalesRole toSalesRole(String normalizedRoleCode) {
+        if (normalizedRoleCode == null || normalizedRoleCode.isBlank()) {
+            return SalesRole.OTHER;
+        }
+        return switch (normalizedRoleCode) {
+            case BootstrapConstants.ROLE_SALES_MANAGER -> SalesRole.SM;
+            case BootstrapConstants.ROLE_RELATIONSHIP_MANAGER -> SalesRole.RM;
+            case BootstrapConstants.ROLE_SALES_COORDINATOR, BootstrapConstants.ROLE_PC_COORDINATOR -> SalesRole.SC;
+            default -> SalesRole.OTHER;
+        };
+    }
+
+    private static final class InvestmentTypeAccumulator {
+        private long meetingCount;
+        private BigDecimal totalAmount = BigDecimal.ZERO;
+    }
+
+    private static final class BusinessItemAccumulator {
+        private final String businessType;
+        private long itemCount;
+        private BigDecimal totalAmount = BigDecimal.ZERO;
+
+        private BusinessItemAccumulator(String businessType) {
+            this.businessType = businessType;
+        }
     }
 
     private Set<Long> resolveRmScMemberIds(ResolvedHierarchyScope scope) {

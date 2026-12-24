@@ -14,6 +14,7 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
@@ -23,14 +24,19 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Pageable;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -147,5 +153,19 @@ public class MeetingDashboardController {
     public ApiResponse<PageResponse<RmTlClientDrilldownItemResponse>> getRmTlDashboardClients(
             @Valid @RequestBody(required = false) RmTlClientDrilldownRequest request) {
         return ApiResponse.success(meetingDashboardService.getRmTlDashboardClients(request));
+    }
+
+    @PreAuthorize("hasRole('RM_TL')")
+    @GetMapping("/clients/{clientId}/360")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(
+            summary = "Get read-only Client 360 profile, assignment, business summary, meetings, and verification history (RM_TL only)",
+            description = "Returns the complete 360-degree view for one non-deleted client currently owned within "
+                    + "the authenticated RM_TL's active direct RM + SC hierarchy, excluding RM_TL personal clients.")
+    public ApiResponse<RmTlClient360Response> getRmTlClient360(
+            @PathVariable Long clientId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {
+        return ApiResponse.success(meetingDashboardService.getRmTlClient360(clientId, fromDate, toDate));
     }
 }

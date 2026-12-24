@@ -13,11 +13,13 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import org.springframework.data.domain.Pageable;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -51,4 +53,9 @@ public interface MeetingDashboardService {
 
     PageResponse<RmTlClientDrilldownItemResponse> getRmTlDashboardClients(
             RmTlClientDrilldownRequest request);
+
+    RmTlClient360Response getRmTlClient360(
+            Long clientId,
+            LocalDate fromDate,
+            LocalDate toDate);
 }

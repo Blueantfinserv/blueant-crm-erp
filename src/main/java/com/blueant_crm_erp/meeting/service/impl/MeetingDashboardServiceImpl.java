@@ -2,6 +2,7 @@ package com.blueant_crm_erp.meeting.service.impl;
 
 import com.blueant_crm_erp.bootstrap.constant.BootstrapConstants;
 import com.blueant_crm_erp.common.dto.response.PageResponse;
+import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeClientMetricsProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeMeetingAggregateProjection;
 import com.blueant_crm_erp.meeting.dto.projection.EmployeeSalesScopeAggregateProjection;
@@ -10,6 +11,7 @@ import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownReque
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ClientPortfolioMetrics;
@@ -28,6 +30,7 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
@@ -103,6 +106,11 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
     private static final Set<String> ALLOWED_WEEKLY_MEETING_SORT_KEYS = Set.of(
             "id", "leadId", "meetingDate", "leadCode", "clientName",
             "weekMeetingsCount", "assignedEmployeeName"
+    );
+
+    private static final Set<String> ALLOWED_RM_TL_CLIENT_SORT_KEYS = Set.of(
+            "id", "clientId", "clientCode", "clientName", "clientStatus",
+            "assignmentDate", "currentRmName", "currentScName", "ownerName"
     );
 
     private final SalesHierarchyScopeResolver scopeResolver;
@@ -828,6 +836,83 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         );
         logDashboardTiming("weekly-meetings-prospects", scope, System.currentTimeMillis() - startMs);
         return PageResponse.of(page);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<RmTlClientDrilldownItemResponse> getRmTlDashboardClients(
+            RmTlClientDrilldownRequest request) {
+        long startMs = System.currentTimeMillis();
+        RmTlClientDrilldownRequest effectiveRequest = request != null ? request : new RmTlClientDrilldownRequest();
+
+        int pageNumber = effectiveRequest.getPage() != null ? effectiveRequest.getPage() : 0;
+        int pageSize = effectiveRequest.getSize() != null ? effectiveRequest.getSize() : 20;
+        if (pageNumber < 0) {
+            throw new BadRequestException("Page number must be zero or positive.");
+        }
+        if (pageSize < 1 || pageSize > MeetingSearchCriteriaHelper.MAX_PAGE_SIZE) {
+            throw new BadRequestException(
+                    "Page size must be between 1 and " + MeetingSearchCriteriaHelper.MAX_PAGE_SIZE + ".");
+        }
+        if ((long) pageNumber * pageSize > Integer.MAX_VALUE) {
+            throw new BadRequestException("Requested page offset is too large.");
+        }
+
+        Sort effectiveSort = buildRmTlClientSort(
+                effectiveRequest.getSortBy(),
+                effectiveRequest.getSortDirection()
+        );
+
+        ResolvedHierarchyScope scope = scopeResolver.resolveScope(
+                null, null,
+                null, null,
+                effectiveRequest.getRmId(), null,
+                effectiveRequest.getScId(), null
+        );
+        if (!scope.isRmTlCaller()) {
+            throw new AccessDeniedException(
+                    "Only authenticated RM_TL users are authorized to access RM_TL client drill-down."
+            );
+        }
+
+        Set<Long> targetIds = resolveRmScMemberIds(scope);
+        Pageable queryPageable = PageRequest.of(pageNumber, pageSize, effectiveSort);
+        if (targetIds.isEmpty()) {
+            logDashboardTiming("clients", scope, System.currentTimeMillis() - startMs);
+            return emptyPageResponse(queryPageable, effectiveSort);
+        }
+
+        Page<RmTlClientDrilldownItemResponse> page = meetingRepository.findRmTlDashboardClients(
+                targetIds,
+                effectiveRequest,
+                queryPageable
+        );
+        logDashboardTiming("clients", scope, System.currentTimeMillis() - startMs);
+        return PageResponse.of(page);
+    }
+
+    private Sort buildRmTlClientSort(String rawSortBy, String rawSortDirection) {
+        Sort.Direction direction = Sort.Direction.DESC;
+        if (rawSortDirection != null && !rawSortDirection.isBlank()) {
+            String normalizedDir = rawSortDirection.trim().toUpperCase(Locale.ROOT);
+            if ("ASC".equals(normalizedDir)) {
+                direction = Sort.Direction.ASC;
+            } else if (!"DESC".equals(normalizedDir)) {
+                throw new BadRequestException("Unsupported sortDirection: " + rawSortDirection);
+            }
+        }
+
+        String normalizedSortBy = (rawSortBy != null && !rawSortBy.isBlank())
+                ? rawSortBy.trim()
+                : "clientId";
+        if (!ALLOWED_RM_TL_CLIENT_SORT_KEYS.contains(normalizedSortBy)) {
+            throw new BadRequestException("Unsupported client sort property: " + normalizedSortBy);
+        }
+
+        if ("id".equals(normalizedSortBy) || "clientId".equals(normalizedSortBy)) {
+            return Sort.by(direction, "clientId");
+        }
+        return Sort.by(direction, normalizedSortBy).and(Sort.by(Sort.Direction.DESC, "clientId"));
     }
 
     private Set<Long> resolveRmScMemberIds(ResolvedHierarchyScope scope) {

@@ -146,7 +146,8 @@ public interface MeetingDashboardRepositoryCustom {
             LocalDate toDate,
             boolean hasMeetingModeFilter,
             List<String> eligibleModeNames,
-            String keyword
+            String keyword,
+            int notMetWeeks
     );
 
     ClientBusinessDetailsResult findClientBusinessDetailsByEmployee(
@@ -170,7 +171,13 @@ public interface MeetingDashboardRepositoryCustom {
     Page<RmTlClientDrilldownItemResponse> findRmTlDashboardClients(
             Set<Long> scopedEmployeeIds,
             RmTlClientDrilldownRequest request,
+            LocalDate today,
             Pageable pageable
+    );
+
+    long countRmTlEligibleContactClients(
+            Set<Long> scopedEmployeeIds,
+            RmTlClientDrilldownRequest request
     );
 
     Optional<Client360CoreRow> findClient360Core(Long clientId);

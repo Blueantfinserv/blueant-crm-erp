@@ -65,7 +65,26 @@ public final class SalesDashboardCriteria {
     public static final int MIN_CUMULATIVE_MEETING_THRESHOLD = 1;
     public static final int MAX_CUMULATIVE_MEETING_THRESHOLD = 10;
 
+    public static final int MIN_NOT_MET_WEEKS = 1;
+    public static final int MAX_NOT_MET_WEEKS = 104;
+    public static final int DEFAULT_NOT_MET_WEEKS = 8;
+
     private SalesDashboardCriteria() {
+    }
+
+    /**
+     * Resolves the rolling contact-recency threshold in weeks, defaulting to
+     * {@link #DEFAULT_NOT_MET_WEEKS} when omitted and validating [1..104].
+     */
+    public static int resolveNotMetWeeks(Integer requestedWeeks) {
+        if (requestedWeeks == null) {
+            return DEFAULT_NOT_MET_WEEKS;
+        }
+        if (requestedWeeks < MIN_NOT_MET_WEEKS || requestedWeeks > MAX_NOT_MET_WEEKS) {
+            throw new IllegalArgumentException(
+                    "notMetWeeks must be between " + MIN_NOT_MET_WEEKS + " and " + MAX_NOT_MET_WEEKS + ".");
+        }
+        return requestedWeeks;
     }
 
     /**

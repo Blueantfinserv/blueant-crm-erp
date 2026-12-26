@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -199,5 +200,25 @@ class SalesTlDashboardUnitTest {
         // Week 4: partial current week 2026-11-16..2026-11-18
         assertThat(windows.get(3).weekStart()).isEqualTo(LocalDate.of(2026, 11, 16));
         assertThat(windows.get(3).weekEnd()).isEqualTo(LocalDate.of(2026, 11, 18));
+    }
+
+    @Test
+    void salesDashboardDateUtil_dynamicNotMetAndLast2MonthsWindows_areExactInclusiveBounds() {
+        LocalDate today = LocalDate.of(2026, 12, 26);
+
+        assertThat(SalesDashboardCriteria.resolveNotMetWeeks(null)).isEqualTo(8);
+        assertThat(SalesDashboardCriteria.resolveNotMetWeeks(4)).isEqualTo(4);
+        assertThat(SalesDashboardCriteria.resolveNotMetWeeks(104)).isEqualTo(104);
+        assertThatThrownBy(() -> SalesDashboardCriteria.resolveNotMetWeeks(0))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SalesDashboardCriteria.resolveNotMetWeeks(105))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // 4w=28d (today - 27), 8w=56d (today - 55), 12w=84d (today - 83), 16w=112d (today - 111)
+        assertThat(SalesDashboardDateUtil.notMetFromDate(today, 4)).isEqualTo(today.minusDays(27));
+        assertThat(SalesDashboardDateUtil.notMetFromDate(today, 8)).isEqualTo(today.minusDays(55));
+        assertThat(SalesDashboardDateUtil.notMetFromDate(today, 12)).isEqualTo(today.minusDays(83));
+        assertThat(SalesDashboardDateUtil.notMetFromDate(today, 16)).isEqualTo(today.minusDays(111));
+        assertThat(SalesDashboardDateUtil.last2MonthsStartDate(today)).isEqualTo(LocalDate.of(2026, 11, 1));
     }
 }

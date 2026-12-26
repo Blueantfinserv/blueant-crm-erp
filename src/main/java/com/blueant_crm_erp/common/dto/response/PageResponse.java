@@ -105,6 +105,12 @@ public class PageResponse<T> implements Serializable {
     private String sort;
 
     /**
+     * Optional filter/window metadata (omitted from JSON unless explicitly set).
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Object metadata;
+
+    /**
      * Creates PageResponse from Spring Page object.
      *
      * @param page spring page
@@ -112,6 +118,13 @@ public class PageResponse<T> implements Serializable {
      * @return page response
      */
     public static <T> PageResponse<T> of(Page<T> page) {
+        return of(page, null);
+    }
+
+    /**
+     * Creates PageResponse from Spring Page object with optional metadata.
+     */
+    public static <T> PageResponse<T> of(Page<T> page, Object metadata) {
 
         return PageResponse.<T>builder()
                 .content(page.getContent())
@@ -125,6 +138,7 @@ public class PageResponse<T> implements Serializable {
                 .hasPrevious(page.hasPrevious())
                 .empty(page.isEmpty())
                 .sort(page.getSort().toString())
+                .metadata(metadata)
                 .build();
     }
 

@@ -39,7 +39,7 @@ public class Client extends BaseVersionEntity {
     @Column(name = "email", length = 150)
     private String email;
 
-    @Column(name = "pan_number", length = 20)
+    @Column(name = "pan_number", unique = true, length = 20)
     private String panNumber;
 
     @Column(name = "amc", length = 100)
@@ -171,7 +171,7 @@ public class Client extends BaseVersionEntity {
     @Column(name = "expected_max_sip", precision = 15, scale = 2)
     private java.math.BigDecimal expectedMaxSIP;
 
-    @Column(name = "investwell_id", length = 100)
+    @Column(name = "investwell_id", unique = true, length = 100)
     private String investwellId;
 
     @Column(name = "client_report_date")

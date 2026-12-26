@@ -17,6 +17,8 @@ import com.blueant_crm_erp.client.repository.ClientRepository;
 import com.blueant_crm_erp.client.repository.CrmOnboardingRepository;
 import com.blueant_crm_erp.client.repository.CrmVerificationRepository;
 import com.blueant_crm_erp.client.service.CrmService;
+import com.blueant_crm_erp.exception.client.ClientAlreadyExistsException;
+import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.exception.common.ResourceNotFoundException;
 import com.blueant_crm_erp.lead.entity.Lead;
 import com.blueant_crm_erp.lead.enums.LeadStage;
@@ -39,12 +41,15 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 @Slf4j
 @Transactional
 public class CrmServiceImpl implements CrmService {
+
+    private static final Pattern PAN_PATTERN = Pattern.compile("^[A-Z]{5}[0-9]{4}[A-Z]{1}$");
 
     private final LeadRepository leadRepository;
     private final MeetingRepository meetingRepository;
@@ -284,7 +289,24 @@ public class CrmServiceImpl implements CrmService {
             onboarding = crmOnboardingRepository.save(onboarding);
         }
 
-        // Populate CRM Verification Entity
+        // Load existing Client (if any) before mutating verification status or assigning RM/SC.
+        // Identity resolution order: request -> onboarding -> existing Client.
+        Client client = clientRepository.findByLeadId(lead.getId())
+                .orElseGet(() -> Client.builder()
+                        .lead(lead)
+                        .clientCode("CLN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase())
+                        .build());
+
+        String effectivePan = resolveAndValidatePanForInitialAssignment(
+                request.getPanNumber(),
+                firstNonBlank(onboarding.getPanNumber(), client.getPanNumber()));
+        String effectiveInvestwellId = resolveAndValidateInvestwellIdForInitialAssignment(
+                request.getInvestwellId(),
+                firstNonBlank(onboarding.getInvestwellUserId(), client.getInvestwellId()));
+
+        ensureIdentityUniqueForClient(client, effectivePan, effectiveInvestwellId);
+
+        // Populate CRM Verification Entity (only after mandatory identity validation passes)
         CrmVerification crmVerification = crmVerificationRepository.findByLeadId(lead.getId())
                 .orElseGet(() -> CrmVerification.builder().lead(lead).build());
 
@@ -294,7 +316,7 @@ public class CrmServiceImpl implements CrmService {
         crmVerification.setBankDetailsVerified(Boolean.TRUE.equals(request.getBankDetailsVerified()));
         crmVerification.setDocumentsVerified(Boolean.TRUE.equals(request.getDocumentsVerified()));
         crmVerification.setClientContactConfirmed(Boolean.TRUE.equals(request.getClientContactConfirmed()));
-        crmVerification.setPanNumber(request.getPanNumber() != null ? request.getPanNumber().trim() : onboarding.getPanNumber());
+        crmVerification.setPanNumber(effectivePan);
         crmVerification.setRemarks(request.getRemarks());
         crmVerification.setVerifiedBy(currentUserEmail);
         crmVerification.setVerifiedAt(LocalDateTime.now());
@@ -309,24 +331,12 @@ public class CrmServiceImpl implements CrmService {
         // Schedule initial ~3-month follow-up
         LocalDate nextFollowupDate = LocalDate.now().plusMonths(3);
 
-        // Create / Activate Client entity:
-        // Set Created By (Original Sales Person) and Assigned To (Initial Sales Person)
-        Client client = clientRepository.findByLeadId(lead.getId())
-                .orElseGet(() -> Client.builder()
-                        .lead(lead)
-                        .clientCode("CLN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase())
-                        .build());
-
         client.setClientStatus(ClientStatus.ACTIVE);
         client.setClientName(onboarding.getInvestorName() != null ? onboarding.getInvestorName() : lead.getClientName());
         client.setMobileNumber(onboarding.getContactDetail() != null ? onboarding.getContactDetail() : lead.getMobileNumber());
         client.setEmail(onboarding.getMailId() != null ? onboarding.getMailId() : lead.getEmail());
-
-        String pan = request.getPanNumber() != null && !request.getPanNumber().isBlank()
-                ? request.getPanNumber().trim() : onboarding.getPanNumber();
-        if (pan != null && !pan.isBlank()) {
-            client.setPanNumber(pan);
-        }
+        client.setPanNumber(effectivePan);
+        client.setInvestwellId(effectiveInvestwellId);
 
         if (onboarding.getInvestmentType() != null) {
             client.setInvestmentType(onboarding.getInvestmentType());
@@ -347,7 +357,7 @@ public class CrmServiceImpl implements CrmService {
         }
         client.setNextFollowupDate(nextFollowupDate); // Initial ~3-Month Follow-Up schedule
 
-        Client savedClient = clientRepository.save(client);
+        Client savedClient = clientRepository.saveAndFlush(client);
         crmVerification.setClient(savedClient);
         CrmVerification savedCrmVerif = crmVerificationRepository.save(crmVerification);
 
@@ -415,10 +425,24 @@ public class CrmServiceImpl implements CrmService {
             throw new IllegalArgumentException("Target Sales Person must be specified for assignment.");
         }
 
+        // Initial assignment (unassigned Client): enforce mandatory, normalized, unique PAN & Investwell ID.
+        // Ordinary reassignment (already assigned Client) must NOT require re-entering identity fields
+        // and must preserve existing id, client_code, pan_number, and investwell_id unchanged.
+        boolean isInitialAssignment = (client.getSalesPerson() == null);
+        if (isInitialAssignment) {
+            String effectivePan = resolveAndValidatePanForInitialAssignment(request.getPanNumber(), client.getPanNumber());
+            String effectiveInvestwellId = resolveAndValidateInvestwellIdForInitialAssignment(request.getInvestwellId(), client.getInvestwellId());
+
+            ensureIdentityUniqueForClient(client, effectivePan, effectiveInvestwellId);
+
+            client.setPanNumber(effectivePan);
+            client.setInvestwellId(effectiveInvestwellId);
+        }
+
         // CRITICAL BUSINESS RULE:
         // Update Assigned To, but NEVER overwrite Created By (Original Sales Person).
         client.setSalesPerson(targetSalesPerson);
-        Client saved = clientRepository.save(client);
+        Client saved = isInitialAssignment ? clientRepository.saveAndFlush(client) : clientRepository.save(client);
 
         log.info("Client {} reassigned to: {}. Original CreatedBy: {} remains intact.",
                 client.getClientCode(),
@@ -545,6 +569,73 @@ public class CrmServiceImpl implements CrmService {
     // =========================================================================
     // Helper Methods
     // =========================================================================
+
+    private void ensureIdentityUniqueForClient(Client client, String effectivePan, String effectiveInvestwellId) {
+        Long currentId = client.getId();
+        boolean panTaken = currentId != null
+                ? clientRepository.existsByPanNumberIgnoreCaseAndIdNot(effectivePan, currentId)
+                : clientRepository.existsByPanNumberIgnoreCase(effectivePan);
+        if (panTaken) {
+            throw new ClientAlreadyExistsException("Client already exists with PAN number: " + maskPan(effectivePan));
+        }
+
+        boolean investwellTaken = currentId != null
+                ? clientRepository.existsByInvestwellIdIgnoreCaseAndIdNot(effectiveInvestwellId, currentId)
+                : clientRepository.existsByInvestwellIdIgnoreCase(effectiveInvestwellId);
+        if (investwellTaken) {
+            throw new ClientAlreadyExistsException("Client already exists with Investwell ID.");
+        }
+    }
+
+    private String firstNonBlank(String primary, String secondary) {
+        if (primary != null && !primary.isBlank()) {
+            return primary;
+        }
+        return secondary;
+    }
+
+    private String resolveAndValidatePanForInitialAssignment(String requestPan, String existingPan) {
+        String raw;
+        if (requestPan != null) {
+            if (requestPan.isBlank()) {
+                throw new BadRequestException("PAN number cannot be blank.");
+            }
+            raw = requestPan;
+        } else if (existingPan != null && !existingPan.isBlank()) {
+            raw = existingPan;
+        } else {
+            throw new BadRequestException("PAN number is required for initial client assignment.");
+        }
+
+        String normalized = raw.trim().toUpperCase(Locale.ENGLISH);
+        if (!PAN_PATTERN.matcher(normalized).matches()) {
+            throw new BadRequestException("Invalid PAN format. Expected format: ABCDE1234F.");
+        }
+        return normalized;
+    }
+
+    private String resolveAndValidateInvestwellIdForInitialAssignment(String requestInvestwellId, String existingInvestwellId) {
+        String raw;
+        if (requestInvestwellId != null) {
+            if (requestInvestwellId.isBlank()) {
+                throw new BadRequestException("Investwell ID cannot be blank.");
+            }
+            raw = requestInvestwellId;
+        } else if (existingInvestwellId != null && !existingInvestwellId.isBlank()) {
+            raw = existingInvestwellId;
+        } else {
+            throw new BadRequestException("Investwell ID is required for initial client assignment.");
+        }
+
+        return raw.trim().toUpperCase(Locale.ENGLISH);
+    }
+
+    private String maskPan(String pan) {
+        if (pan == null || pan.length() <= 4) {
+            return "****";
+        }
+        return pan.substring(0, 2) + "*".repeat(pan.length() - 4) + pan.substring(pan.length() - 2);
+    }
 
     private Lead findLeadByCodeOrThrow(String leadCode) {
         return leadRepository.findByLeadCode(leadCode)

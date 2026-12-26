@@ -16,6 +16,10 @@ public interface ClientRepository extends JpaRepository<Client, Long>, JpaSpecif
     Optional<Client> findByLeadId(Long leadId);
     boolean existsByMobileNumber(String mobileNumber);
     boolean existsByClientCode(String clientCode);
+    boolean existsByPanNumberIgnoreCase(String panNumber);
+    boolean existsByPanNumberIgnoreCaseAndIdNot(String panNumber, Long id);
+    boolean existsByInvestwellIdIgnoreCase(String investwellId);
+    boolean existsByInvestwellIdIgnoreCaseAndIdNot(String investwellId, Long id);
     Optional<Client> findByMobileNumber(String mobileNumber);
     Optional<Client> findByIdAndSalesPersonId(Long id, Long salesPersonId);
     Page<Client> findBySalesPersonId(Long salesPersonId, Pageable pageable);

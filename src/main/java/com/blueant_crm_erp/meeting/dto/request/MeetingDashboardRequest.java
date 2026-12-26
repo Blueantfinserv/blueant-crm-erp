@@ -5,6 +5,7 @@ import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.MeetingStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingType;
 import com.blueant_crm_erp.servicerequest.enums.VerificationStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
@@ -78,4 +79,10 @@ public class MeetingDashboardRequest {
     @Min(value = 1, message = "Client business details limit must be at least 1.")
     @Max(value = 100, message = "Client business details limit cannot exceed 100.")
     private Integer clientBusinessLimit;
+
+    @Schema(description = "Configurable rolling contact-recency threshold in weeks (1..104, default 8). "
+            + "Evaluates inclusive [today - ((weeks * 7) - 1) .. today] in Asia/Kolkata.", example = "8")
+    @Min(value = 1, message = "Not-met weeks threshold must be at least 1.")
+    @Max(value = 104, message = "Not-met weeks threshold cannot exceed 104.")
+    private Integer notMetWeeks;
 }

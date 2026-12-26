@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -101,8 +102,22 @@ public class ClientPortfolioMetrics {
     @Schema(description = "All-time Lead -> CONVERTED events attributed via leads.converted_sales_person_id "
             + "(converted_at IS NOT NULL AND is_deleted = 0).")
     private long totalLeadConversions;
+    private long leadConversionsThisMonth;
+    private long leadConversionsLastMonth;
     private double leadConversionRate;
     private long leadMeetingUpdates;
+
+    // --- Separated Newly Registered Clients (CRM-assigned, lead_id IS NULL) ---
+    @Schema(description = "Newly registered / CRM-assigned clients in the current IST calendar month "
+            + "(clients.lead_id IS NULL, anchored on COALESCE(client_since, assignment_date, DATE(created_at))).")
+    private long newlyRegisteredClientsThisMonth;
+    @Schema(description = "Newly registered / CRM-assigned clients in the previous IST calendar month.")
+    private long newlyRegisteredClientsLastMonth;
+
+    // --- Dynamic Client Contact Recency & Calendar Windows ---
+    @Schema(description = "Dynamic Client Contact Recency metrics computed strictly from non-deleted ACTIVE "
+            + "clients (client_status = 'ACTIVE') and eligible conducted Client Meetings.")
+    private ClientContactRecencySummary contactRecency;
 
     @Getter
     @Setter
@@ -113,5 +128,41 @@ public class ClientPortfolioMetrics {
         private String month;
         private String label;
         private BigDecimal amount;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ClientContactRecencySummary {
+        private int notMetWeeks;
+        private LocalDate fromDate;
+        private LocalDate toDate;
+        private long eligibleContactClients;
+        private long clientsNotMet;
+        private long clientsMet;
+
+        private LocalDate lastWeekFromDate;
+        private LocalDate lastWeekToDate;
+        private long clientsMetLastWeek;
+
+        private LocalDate last2MonthsFromDate;
+        private LocalDate last2MonthsToDate;
+        private long clientsMetLast2Months;
+        private long clientsNotMetLast2Months;
+        private Last2MonthsMeetingStatusSummary last2MonthsMeetingStatus;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Last2MonthsMeetingStatusSummary {
+        private long totalMeetings;
+        private long completedConducted;
+        private long scheduledOrRescheduled;
+        private long notConductedOrCancelledOrNoShow;
     }
 }

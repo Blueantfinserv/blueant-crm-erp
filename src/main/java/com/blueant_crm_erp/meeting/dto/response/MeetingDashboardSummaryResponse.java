@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.meeting.dto.response;
 
+import com.blueant_crm_erp.meeting.dto.response.ClientPortfolioMetrics.ClientContactRecencySummary;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
@@ -100,6 +101,8 @@ public class MeetingDashboardSummaryResponse {
         @Schema(description = "All-time Lead -> CONVERTED events attributed via leads.converted_sales_person_id "
                 + "(converted_at IS NOT NULL AND is_deleted = 0). Monthly conversion metrics remain in teamMetrics.conversions.")
         private long totalLeadConversions;
+        private long leadConversionsThisMonth;
+        private long leadConversionsLastMonth;
         private double leadConversionRate;
         private long newLeads;
         private long callingLeads;
@@ -112,9 +115,15 @@ public class MeetingDashboardSummaryResponse {
         private long totalClients;
         private long crmAssignedClients;
         private long leadConvertedClients;
+        private long newlyRegisteredClientsTotal;
+        private long newlyRegisteredClientsThisMonth;
+        private long newlyRegisteredClientsLastMonth;
         private long activeClients;
         private long inactiveClients;
         private long suspendedClients;
+
+        @Schema(description = "Dynamic Client Contact Recency & calendar-period summary for ACTIVE RM+SC clients.")
+        private ClientContactRecencySummary contactRecency;
 
         // Lead Meetings (RM + SC)
         private long totalLeadMeetings;

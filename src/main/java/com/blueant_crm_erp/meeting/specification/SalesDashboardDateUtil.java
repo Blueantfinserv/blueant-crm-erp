@@ -38,6 +38,30 @@ public final class SalesDashboardDateUtil {
     }
 
     /**
+     * Inclusive rolling start date for {@code weeks} weeks ending on {@code today}:
+     * {@code today.minusDays((weeks * 7L) - 1L)} so 4w=28 days, 8w=56 days, 12w=84 days, 16w=112 days.
+     */
+    public static LocalDate notMetFromDate(LocalDate today, int weeks) {
+        Objects.requireNonNull(today, "today cannot be null.");
+        if (weeks < SalesDashboardCriteria.MIN_NOT_MET_WEEKS
+                || weeks > SalesDashboardCriteria.MAX_NOT_MET_WEEKS) {
+            throw new IllegalArgumentException(
+                    "weeks must be between " + SalesDashboardCriteria.MIN_NOT_MET_WEEKS
+                            + " and " + SalesDashboardCriteria.MAX_NOT_MET_WEEKS + ".");
+        }
+        return today.minusDays((weeks * 7L) - 1L);
+    }
+
+    /**
+     * Inclusive start date for Last 2 Months calendar period: first day of the previous month
+     * relative to {@code today} (evaluating {@code [last2MonthsStart .. today]}).
+     */
+    public static LocalDate last2MonthsStartDate(LocalDate today) {
+        Objects.requireNonNull(today, "today cannot be null.");
+        return today.minusMonths(1).withDayOfMonth(1);
+    }
+
+    /**
      * Generates chronological Monday-to-Sunday calendar week windows starting
      * from {@code startDate} (handling a partial first week and partial current
      * week capped at {@code today}). Returns empty list when {@code today < startDate}.

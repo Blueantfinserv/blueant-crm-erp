@@ -22,6 +22,8 @@ import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest.TaskT
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest.ProspectBucket;
 import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest.ClientOriginFilter;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest.ContactRecencyFilter;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
@@ -2076,13 +2078,22 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
             LocalDate toDate,
             boolean hasMeetingModeFilter,
             List<String> eligibleModeNames,
-            String keyword) {
+            String keyword,
+            int notMetWeeks) {
         if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
             return List.of();
         }
 
         LocalDate weekStart = DateTimeUtil.startOfWeekMonday(today);
         LocalDate weekEnd = DateTimeUtil.endOfWeekSunday(today);
+        LocalDate prevWeekStart = SalesDashboardDateUtil.previousWeekMonday(today);
+        LocalDate prevWeekEnd = SalesDashboardDateUtil.previousWeekSunday(today);
+        LocalDate last2MStart = SalesDashboardDateUtil.last2MonthsStartDate(today);
+        LocalDate notMetFrom = SalesDashboardDateUtil.notMetFromDate(today, notMetWeeks);
+        LocalDate minRecencyDate = notMetFrom.isBefore(prevWeekStart) ? notMetFrom : prevWeekStart;
+        if (last2MStart.isBefore(minRecencyDate)) {
+            minRecencyDate = last2MStart;
+        }
         List<YearMonth> months = DateTimeUtil.last4CalendarMonths(today);
         LocalDate m0Start = months.get(0).atDay(1);
         LocalDate m0End = months.get(0).atEndOfMonth();
@@ -2099,6 +2110,11 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         params.put("cmToday", Date.valueOf(today));
         params.put("cmWeekStart", Date.valueOf(weekStart));
         params.put("cmWeekEnd", Date.valueOf(weekEnd));
+        params.put("cmPrevWeekStart", Date.valueOf(prevWeekStart));
+        params.put("cmPrevWeekEnd", Date.valueOf(prevWeekEnd));
+        params.put("cmLast2MStart", Date.valueOf(last2MStart));
+        params.put("cmNotMetFrom", Date.valueOf(notMetFrom));
+        params.put("cmMinRecencyDate", Date.valueOf(minRecencyDate));
         params.put("cmM0Start", Date.valueOf(m0Start));
         params.put("cmM0End", Date.valueOf(m0End));
         params.put("cmM1Start", Date.valueOf(m1Start));
@@ -2107,6 +2123,10 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         params.put("cmM2End", Date.valueOf(m2End));
         params.put("cmM3Start", Date.valueOf(m3Start));
         params.put("cmM3End", Date.valueOf(m3End));
+        params.put("cmM3StartTs", Timestamp.valueOf(m3Start.atStartOfDay()));
+        params.put("cmM3EndExclTs", Timestamp.valueOf(m3End.plusDays(1).atStartOfDay()));
+        params.put("cmM2StartTs", Timestamp.valueOf(m2Start.atStartOfDay()));
+        params.put("cmM2EndExclTs", Timestamp.valueOf(m2End.plusDays(1).atStartOfDay()));
 
         String cmRangeCond = buildDateRangeCondition("cm.meeting_date", "cmFromDate", "cmToDate", fromDate, toDate, params);
         String leadMtgRangeCond = buildDateRangeCondition("m.meeting_date", "cmFromDate", "cmToDate", fromDate, toDate, params);
@@ -2187,9 +2207,33 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
                 + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
                 + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
-                + "0 AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "0 AS total_lead_conversions, 0 AS l_conv_this_month, 0 AS l_conv_last_month, 0 AS lead_mtg_updates, "
+                + "COALESCE(SUM(CASE WHEN c.lead_id IS NULL "
+                + "AND COALESCE(c.client_since, c.assignment_date, DATE(c.created_at)) BETWEEN :cmM3Start AND :cmM3End "
+                + "THEN 1 ELSE 0 END), 0) AS c_new_reg_this_month, "
+                + "COALESCE(SUM(CASE WHEN c.lead_id IS NULL "
+                + "AND COALESCE(c.client_since, c.assignment_date, DATE(c.created_at)) BETWEEN :cmM2Start AND :cmM2End "
+                + "THEN 1 ELSE 0 END), 0) AS c_new_reg_last_month, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'ACTIVE' AND COALESCE(rec.met_dyn, 0) = 0 THEN 1 ELSE 0 END), 0) AS rec_not_met_dyn, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'ACTIVE' AND COALESCE(rec.met_lw, 0) = 1 THEN 1 ELSE 0 END), 0) AS rec_met_last_week, "
+                + "COALESCE(SUM(CASE WHEN c.client_status = 'ACTIVE' AND COALESCE(rec.met_2m, 0) = 1 THEN 1 ELSE 0 END), 0) AS rec_met_last_2m, "
+                + "0 AS l2m_total_meetings, 0 AS l2m_completed_conducted, "
+                + "0 AS l2m_sched_resched, 0 AS l2m_not_cond_canc_noshow "
                 + "FROM clients c "
                 + "LEFT JOIN users sp ON sp.id = c.sales_person_id "
+                + "LEFT JOIN ("
+                + "  SELECT cm_r.client_id, "
+                + "         MAX(CASE WHEN cm_r.meeting_date BETWEEN :cmNotMetFrom AND :cmToday THEN 1 ELSE 0 END) AS met_dyn, "
+                + "         MAX(CASE WHEN cm_r.meeting_date BETWEEN :cmPrevWeekStart AND :cmPrevWeekEnd THEN 1 ELSE 0 END) AS met_lw, "
+                + "         MAX(CASE WHEN cm_r.meeting_date BETWEEN :cmLast2MStart AND :cmToday THEN 1 ELSE 0 END) AS met_2m "
+                + "  FROM client_meetings cm_r "
+                + "  WHERE cm_r.is_deleted = 0 "
+                + "    AND cm_r.meeting_status = 'COMPLETED' "
+                + "    AND cm_r.meeting_conducted = 'CONDUCTED' "
+                + "    AND cm_r.meeting_mode IN (:cmModes) "
+                + "    AND cm_r.meeting_date BETWEEN :cmMinRecencyDate AND :cmToday "
+                + "  GROUP BY cm_r.client_id"
+                + ") rec ON rec.client_id = c.id "
                 + "WHERE c.is_deleted = 0 AND c.sales_person_id IN (:clientScopedIds)"
                 + clientKwSql
                 + " GROUP BY c.sales_person_id";
@@ -2202,6 +2246,7 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         String cmModeCond = hasMeetingModeFilter ? " AND cm.meeting_mode IN (:cmModes)" : "";
         String cmFilterCond = "(" + cmRangeCond + ")" + cmModeCond;
         String conductedEligibleCond = "cm.meeting_status = 'COMPLETED' AND cm.meeting_conducted = 'CONDUCTED' AND cm.meeting_mode IN (:cmModes)";
+        String l2mCond = "cm.meeting_date BETWEEN :cmLast2MStart AND :cmToday" + cmModeCond;
 
         String clientMeetingBranch = "SELECT c.sales_person_id AS emp_id, "
                 + "0 AS total_clients, 0 AS crm_assigned_clients, 0 AS converted_clients, "
@@ -2238,7 +2283,13 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 + "COALESCE(SUM(CASE WHEN cm.meeting_date BETWEEN :cmM3Start AND :cmM3End" + cmModeCond + " THEN (" + verifiedBizAmtExpr + ") ELSE 0 END), 0) AS biz_m3, "
                 + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
                 + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
-                + "0 AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "0 AS total_lead_conversions, 0 AS l_conv_this_month, 0 AS l_conv_last_month, 0 AS lead_mtg_updates, "
+                + "0 AS c_new_reg_this_month, 0 AS c_new_reg_last_month, "
+                + "0 AS rec_not_met_dyn, 0 AS rec_met_last_week, 0 AS rec_met_last_2m, "
+                + "COALESCE(SUM(CASE WHEN " + l2mCond + " THEN 1 ELSE 0 END), 0) AS l2m_total_meetings, "
+                + "COALESCE(SUM(CASE WHEN " + l2mCond + " AND cm.meeting_status = 'COMPLETED' AND cm.meeting_conducted = 'CONDUCTED' THEN 1 ELSE 0 END), 0) AS l2m_completed_conducted, "
+                + "COALESCE(SUM(CASE WHEN " + l2mCond + " AND cm.meeting_status IN ('SCHEDULED', 'RESCHEDULED') THEN 1 ELSE 0 END), 0) AS l2m_sched_resched, "
+                + "COALESCE(SUM(CASE WHEN " + l2mCond + " AND (cm.meeting_status IN ('NOT_CONDUCTED', 'CANCELLED', 'NO_SHOW') OR (cm.meeting_status = 'COMPLETED' AND COALESCE(cm.meeting_conducted, '') <> 'CONDUCTED')) THEN 1 ELSE 0 END), 0) AS l2m_not_cond_canc_noshow "
                 + "FROM client_meetings cm "
                 + "INNER JOIN clients c ON c.id = cm.client_id "
                 + "LEFT JOIN users sp ON sp.id = c.sales_person_id "
@@ -2282,7 +2333,11 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 + "COALESCE(SUM(CASE WHEN l.lead_status = 'MEETING_COMPLETED' THEN 1 ELSE 0 END), 0) AS l_mtg_comp, "
                 + "COALESCE(SUM(CASE WHEN l.lead_status IN ('WORK_IN_PROGRESS', 'DOCUMENT_PENDING', 'ON_HOLD') THEN 1 ELSE 0 END), 0) AS l_active_work, "
                 + "COALESCE(SUM(CASE WHEN l.lead_status = 'CONVERTED' THEN 1 ELSE 0 END), 0) AS l_converted, "
-                + "0 AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "0 AS total_lead_conversions, 0 AS l_conv_this_month, 0 AS l_conv_last_month, 0 AS lead_mtg_updates, "
+                + "0 AS c_new_reg_this_month, 0 AS c_new_reg_last_month, "
+                + "0 AS rec_not_met_dyn, 0 AS rec_met_last_week, 0 AS rec_met_last_2m, "
+                + "0 AS l2m_total_meetings, 0 AS l2m_completed_conducted, "
+                + "0 AS l2m_sched_resched, 0 AS l2m_not_cond_canc_noshow "
                 + "FROM leads l "
                 + "LEFT JOIN users sp ON sp.id = l.assigned_sales_person_id "
                 + "WHERE l.is_deleted = 0 AND l.duplicate_lead_status <> 'DUPLICATE' "
@@ -2310,7 +2365,14 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
                 + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
                 + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
-                + "COUNT(DISTINCT l.id) AS total_lead_conversions, 0 AS lead_mtg_updates "
+                + "COUNT(DISTINCT l.id) AS total_lead_conversions, "
+                + "COALESCE(SUM(CASE WHEN l.converted_at >= :cmM3StartTs AND l.converted_at < :cmM3EndExclTs THEN 1 ELSE 0 END), 0) AS l_conv_this_month, "
+                + "COALESCE(SUM(CASE WHEN l.converted_at >= :cmM2StartTs AND l.converted_at < :cmM2EndExclTs THEN 1 ELSE 0 END), 0) AS l_conv_last_month, "
+                + "0 AS lead_mtg_updates, "
+                + "0 AS c_new_reg_this_month, 0 AS c_new_reg_last_month, "
+                + "0 AS rec_not_met_dyn, 0 AS rec_met_last_week, 0 AS rec_met_last_2m, "
+                + "0 AS l2m_total_meetings, 0 AS l2m_completed_conducted, "
+                + "0 AS l2m_sched_resched, 0 AS l2m_not_cond_canc_noshow "
                 + "FROM leads l "
                 + "LEFT JOIN users cu ON cu.id = l.converted_sales_person_id "
                 + "WHERE l.is_deleted = 0 AND l.converted_at IS NOT NULL "
@@ -2338,8 +2400,12 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 + "CAST(0.00 AS DECIMAL(15, 2)) AS biz_m3, "
                 + "0 AS l_total, 0 AS l_new, 0 AS l_calling, 0 AS l_followup, "
                 + "0 AS l_mtg_sched, 0 AS l_mtg_comp, 0 AS l_active_work, 0 AS l_converted, "
-                + "0 AS total_lead_conversions, "
-                + "COUNT(DISTINCT mu.id) AS lead_mtg_updates "
+                + "0 AS total_lead_conversions, 0 AS l_conv_this_month, 0 AS l_conv_last_month, "
+                + "COUNT(DISTINCT mu.id) AS lead_mtg_updates, "
+                + "0 AS c_new_reg_this_month, 0 AS c_new_reg_last_month, "
+                + "0 AS rec_not_met_dyn, 0 AS rec_met_last_week, 0 AS rec_met_last_2m, "
+                + "0 AS l2m_total_meetings, 0 AS l2m_completed_conducted, "
+                + "0 AS l2m_sched_resched, 0 AS l2m_not_cond_canc_noshow "
                 + "FROM meeting_updates mu "
                 + "INNER JOIN meetings m ON m.id = mu.meeting_id "
                 + "LEFT JOIN leads l ON l.id = m.lead_id "
@@ -2396,7 +2462,18 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 + "COALESCE(SUM(t.l_active_work), 0), "
                 + "COALESCE(SUM(t.l_converted), 0), "
                 + "COALESCE(SUM(t.total_lead_conversions), 0), "
-                + "COALESCE(SUM(t.lead_mtg_updates), 0) "
+                + "COALESCE(SUM(t.l_conv_this_month), 0), "
+                + "COALESCE(SUM(t.l_conv_last_month), 0), "
+                + "COALESCE(SUM(t.lead_mtg_updates), 0), "
+                + "COALESCE(SUM(t.c_new_reg_this_month), 0), "
+                + "COALESCE(SUM(t.c_new_reg_last_month), 0), "
+                + "COALESCE(SUM(t.rec_not_met_dyn), 0), "
+                + "COALESCE(SUM(t.rec_met_last_week), 0), "
+                + "COALESCE(SUM(t.rec_met_last_2m), 0), "
+                + "COALESCE(SUM(t.l2m_total_meetings), 0), "
+                + "COALESCE(SUM(t.l2m_completed_conducted), 0), "
+                + "COALESCE(SUM(t.l2m_sched_resched), 0), "
+                + "COALESCE(SUM(t.l2m_not_cond_canc_noshow), 0) "
                 + "FROM (" + portfolioBranch + " UNION ALL " + clientMeetingBranch
                 + " UNION ALL " + leadPipelineBranch + " UNION ALL " + conversionBranch
                 + " UNION ALL " + meetingUpdatesBranch
@@ -2457,7 +2534,18 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                     toLong(row[44]),
                     toLong(row[45]),
                     toLong(row[46]),
-                    toLong(row[47])
+                    toLong(row[47]),
+                    toLong(row[48]),
+                    toLong(row[49]),
+                    toLong(row[50]),
+                    toLong(row[51]),
+                    toLong(row[52]),
+                    toLong(row[53]),
+                    toLong(row[54]),
+                    toLong(row[55]),
+                    toLong(row[56]),
+                    toLong(row[57]),
+                    toLong(row[58])
             ));
         }
         return result;
@@ -2570,6 +2658,7 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
     public Page<RmTlClientDrilldownItemResponse> findRmTlDashboardClients(
             Set<Long> scopedEmployeeIds,
             RmTlClientDrilldownRequest request,
+            LocalDate today,
             Pageable pageable) {
         if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
             return new PageImpl<>(List.of(), pageable, 0);
@@ -2577,36 +2666,58 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
 
         RmTlClientDrilldownRequest req = request != null ? request : new RmTlClientDrilldownRequest();
         Map<String, Object> params = new LinkedHashMap<>();
-        params.put("clientScopedIds", scopedEmployeeIds);
+        StringBuilder whereClause = new StringBuilder();
+        appendRmTlClientDirectoryBaseFilters(scopedEmployeeIds, req, params, whereClause, false);
 
-        StringBuilder fromWhere = new StringBuilder();
-        fromWhere.append("FROM clients c ")
-                .append("INNER JOIN users sp ON sp.id = c.sales_person_id ")
-                .append("LEFT JOIN roles r ON r.id = sp.role_id ")
-                .append("WHERE c.is_deleted = 0 ")
-                .append("AND c.sales_person_id IN (:clientScopedIds) ");
-
-        if (req.getClientStatus() != null) {
-            params.put("clientStatus", req.getClientStatus().name());
-            fromWhere.append("AND c.client_status = :clientStatus ");
-        }
-
-        if (StringUtils.hasText(req.getSearch())) {
-            String trimmedSearch = req.getSearch().trim();
-            String kw = escapeLikeBangLower(trimmedSearch);
-            params.put("clientKw", kw);
-            if (trimmedSearch.matches("\\d{1,18}")) {
-                params.put("exactClientId", Long.parseLong(trimmedSearch));
-                fromWhere.append("AND (c.id = :exactClientId ")
-                        .append("OR LOWER(c.client_code) LIKE :clientKw ESCAPE '!' ")
-                        .append("OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!') ");
-            } else {
-                fromWhere.append("AND (LOWER(c.client_code) LIKE :clientKw ESCAPE '!' ")
-                        .append("OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!') ");
+        ContactRecencyFilter effectiveContactFilter = resolveEffectiveContactFilter(req);
+        List<String> recencyModes = effectiveModes(SalesDashboardCriteria.resolveEligibleModeNames(req.getMeetingModes()));
+        if (effectiveContactFilter != ContactRecencyFilter.ALL) {
+            whereClause.append("AND c.client_status = 'ACTIVE' ");
+            LocalDate recFrom;
+            LocalDate recTo;
+            boolean negate;
+            switch (effectiveContactFilter) {
+                case NOT_MET -> {
+                    int weeks = SalesDashboardCriteria.resolveNotMetWeeks(req.getNotMetWeeks());
+                    recFrom = SalesDashboardDateUtil.notMetFromDate(today, weeks);
+                    recTo = today;
+                    negate = true;
+                }
+                case MET_LAST_WEEK -> {
+                    recFrom = SalesDashboardDateUtil.previousWeekMonday(today);
+                    recTo = SalesDashboardDateUtil.previousWeekSunday(today);
+                    negate = false;
+                }
+                case MET_LAST_2M -> {
+                    recFrom = SalesDashboardDateUtil.last2MonthsStartDate(today);
+                    recTo = today;
+                    negate = false;
+                }
+                case NOT_MET_LAST_2M -> {
+                    recFrom = SalesDashboardDateUtil.last2MonthsStartDate(today);
+                    recTo = today;
+                    negate = true;
+                }
+                default -> throw new IllegalStateException("Unexpected contact filter: " + effectiveContactFilter);
             }
+            params.put("cmRecModes", recencyModes);
+            params.put("cmRecFrom", Date.valueOf(recFrom));
+            params.put("cmRecTo", Date.valueOf(recTo));
+            whereClause.append(negate ? "AND NOT EXISTS (" : "AND EXISTS (")
+                    .append("SELECT 1 FROM client_meetings cmrec ")
+                    .append("WHERE cmrec.client_id = c.id ")
+                    .append("AND cmrec.is_deleted = 0 ")
+                    .append("AND cmrec.meeting_status = 'COMPLETED' ")
+                    .append("AND cmrec.meeting_conducted = 'CONDUCTED' ")
+                    .append("AND cmrec.meeting_mode IN (:cmRecModes) ")
+                    .append("AND cmrec.meeting_date BETWEEN :cmRecFrom AND :cmRecTo) ");
         }
 
-        String countSql = "SELECT COUNT(c.id) " + fromWhere;
+        String baseFrom = "FROM clients c "
+                + "INNER JOIN users sp ON sp.id = c.sales_person_id "
+                + "LEFT JOIN roles r ON r.id = sp.role_id ";
+
+        String countSql = "SELECT COUNT(c.id) " + baseFrom + whereClause;
         Query countQuery = entityManager.createNativeQuery(countSql);
         bindParameters(countQuery, params);
         long total = toLong(countQuery.getSingleResult());
@@ -2614,13 +2725,50 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
             return new PageImpl<>(List.of(), pageable, total);
         }
 
+        params.put("cmLastModes", recencyModes);
         String orderByClause = buildRmTlClientOrderBy(pageable.getSort());
         String dataSql = "SELECT c.id, c.client_code, c.client_name, c.client_status, "
+                + "CASE WHEN c.lead_id IS NULL THEN 'CRM_ASSIGNED' ELSE 'LEAD_CONVERTED' END AS client_origin, "
                 + "sp.id AS owner_id, "
                 + "TRIM(CONCAT(COALESCE(sp.first_name, ''), ' ', COALESCE(sp.last_name, ''))) AS owner_name, "
                 + "r.code AS role_code, "
-                + "c.assignment_date "
-                + fromWhere + orderByClause;
+                + "c.client_since, "
+                + "c.assignment_date, "
+                + "last_cm.last_conducted_date, "
+                + "c.next_followup_date, "
+                + "COALESCE(biz.total_verified_biz, 0) AS verified_biz "
+                + baseFrom
+                + "LEFT JOIN ("
+                + "  SELECT cm_last.client_id, MAX(cm_last.meeting_date) AS last_conducted_date "
+                + "  FROM client_meetings cm_last "
+                + "  WHERE cm_last.is_deleted = 0 "
+                + "    AND cm_last.meeting_status = 'COMPLETED' "
+                + "    AND cm_last.meeting_conducted = 'CONDUCTED' "
+                + "    AND cm_last.meeting_mode IN (:cmLastModes) "
+                + "  GROUP BY cm_last.client_id"
+                + ") last_cm ON last_cm.client_id = c.id "
+                + "LEFT JOIN ("
+                + "  SELECT cm_biz.client_id, "
+                + "         COALESCE(SUM(CASE WHEN cmv.id IS NOT NULL "
+                + "                            AND cmv.verification_status = 'VERIFIED' "
+                + "                            AND UPPER(COALESCE(cmv.business_generated, '')) = 'YES' "
+                + "                           THEN COALESCE(cmv.investment_amount, item_totals.items_sum, 0) "
+                + "                           ELSE 0 END), 0) AS total_verified_biz "
+                + "  FROM client_meetings cm_biz "
+                + "  INNER JOIN client_meeting_verifications cmv ON cmv.id = ("
+                + "    SELECT MAX(cmv2.id) FROM client_meeting_verifications cmv2 "
+                + "    WHERE cmv2.client_meeting_id = cm_biz.id AND cmv2.is_current = 1 AND cmv2.is_deleted = 0"
+                + "  ) "
+                + "  LEFT JOIN ("
+                + "    SELECT bi.client_meeting_verification_id AS verif_id, "
+                + "           COALESCE(SUM(CASE WHEN bi.amount > 0 THEN bi.amount ELSE 0 END), 0) AS items_sum "
+                + "    FROM client_meeting_verification_business_items bi "
+                + "    GROUP BY bi.client_meeting_verification_id"
+                + "  ) item_totals ON item_totals.verif_id = cmv.id "
+                + "  WHERE cm_biz.is_deleted = 0 "
+                + "  GROUP BY cm_biz.client_id"
+                + ") biz ON biz.client_id = c.id "
+                + whereClause + orderByClause;
 
         Query dataQuery = entityManager.createNativeQuery(dataSql);
         bindParameters(dataQuery, params);
@@ -2631,9 +2779,9 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
         List<Object[]> rows = dataQuery.getResultList();
         List<RmTlClientDrilldownItemResponse> content = new ArrayList<>(rows.size());
         for (Object[] row : rows) {
-            Long ownerId = toNullableLong(row[4]);
-            String ownerName = normalizeBlankToNull(asString(row[5]));
-            String roleCode = SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[6]));
+            Long ownerId = toNullableLong(row[5]);
+            String ownerName = normalizeBlankToNull(asString(row[6]));
+            String roleCode = SalesHierarchyScopeResolver.normalizeRoleCode(asString(row[7]));
 
             Long currentRmId = null;
             String currentRmName = null;
@@ -2647,19 +2795,106 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
                 currentScName = ownerName;
             }
 
+            LocalDate lastConductedDate = toLocalDate(row[10]);
             content.add(RmTlClientDrilldownItemResponse.builder()
                     .clientId(toNullableLong(row[0]))
                     .clientCode(asString(row[1]))
                     .clientName(asString(row[2]))
                     .clientStatus(parseEnum(ClientStatus.class, row[3]))
+                    .clientOrigin(asString(row[4]))
                     .currentRmId(currentRmId)
                     .currentRmName(currentRmName)
                     .currentScId(currentScId)
                     .currentScName(currentScName)
-                    .assignmentDate(toLocalDate(row[7]))
+                    .clientSince(toLocalDate(row[8]))
+                    .assignmentDate(toLocalDate(row[9]))
+                    .lastConductedMeetingDate(lastConductedDate)
+                    .nextFollowupDate(toLocalDate(row[11]))
+                    .neverMet(lastConductedDate == null)
+                    .verifiedBusinessAmount(toBigDecimal(row[12]))
                     .build());
         }
         return new PageImpl<>(content, pageable, total);
+    }
+
+    @Override
+    public long countRmTlEligibleContactClients(
+            Set<Long> scopedEmployeeIds,
+            RmTlClientDrilldownRequest request) {
+        if (scopedEmployeeIds == null || scopedEmployeeIds.isEmpty()) {
+            return 0L;
+        }
+        RmTlClientDrilldownRequest req = request != null ? request : new RmTlClientDrilldownRequest();
+        if (req.getClientStatus() != null && req.getClientStatus() != ClientStatus.ACTIVE) {
+            return 0L;
+        }
+        Map<String, Object> params = new LinkedHashMap<>();
+        StringBuilder whereClause = new StringBuilder();
+        appendRmTlClientDirectoryBaseFilters(scopedEmployeeIds, req, params, whereClause, true);
+
+        String sql = "SELECT COUNT(c.id) "
+                + "FROM clients c "
+                + "INNER JOIN users sp ON sp.id = c.sales_person_id "
+                + whereClause;
+        Query query = entityManager.createNativeQuery(sql);
+        bindParameters(query, params);
+        return toLong(query.getSingleResult());
+    }
+
+    private void appendRmTlClientDirectoryBaseFilters(
+            Set<Long> scopedEmployeeIds,
+            RmTlClientDrilldownRequest req,
+            Map<String, Object> params,
+            StringBuilder whereClause,
+            boolean forceActiveStatus) {
+        params.put("clientScopedIds", scopedEmployeeIds);
+        whereClause.append("WHERE c.is_deleted = 0 ")
+                .append("AND c.sales_person_id IN (:clientScopedIds) ");
+
+        if (forceActiveStatus) {
+            whereClause.append("AND c.client_status = 'ACTIVE' ");
+        } else if (req.getClientStatus() != null) {
+            params.put("clientStatus", req.getClientStatus().name());
+            whereClause.append("AND c.client_status = :clientStatus ");
+        }
+
+        if (req.getClientOrigin() == ClientOriginFilter.CRM_ASSIGNED) {
+            whereClause.append("AND c.lead_id IS NULL ");
+        } else if (req.getClientOrigin() == ClientOriginFilter.LEAD_CONVERTED) {
+            whereClause.append("AND c.lead_id IS NOT NULL ");
+        }
+
+        String regDateExpr = "COALESCE(c.client_since, c.assignment_date, DATE(c.created_at))";
+        if (req.getRegisteredFromDate() != null) {
+            params.put("regFromDate", Date.valueOf(req.getRegisteredFromDate()));
+            whereClause.append("AND ").append(regDateExpr).append(" >= :regFromDate ");
+        }
+        if (req.getRegisteredToDate() != null) {
+            params.put("regToDate", Date.valueOf(req.getRegisteredToDate()));
+            whereClause.append("AND ").append(regDateExpr).append(" <= :regToDate ");
+        }
+
+        if (StringUtils.hasText(req.getSearch())) {
+            String trimmedSearch = req.getSearch().trim();
+            String kw = escapeLikeBangLower(trimmedSearch);
+            params.put("clientKw", kw);
+            if (trimmedSearch.matches("\\d{1,18}")) {
+                params.put("exactClientId", Long.parseLong(trimmedSearch));
+                whereClause.append("AND (c.id = :exactClientId ")
+                        .append("OR LOWER(c.client_code) LIKE :clientKw ESCAPE '!' ")
+                        .append("OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!') ");
+            } else {
+                whereClause.append("AND (LOWER(c.client_code) LIKE :clientKw ESCAPE '!' ")
+                        .append("OR LOWER(c.client_name) LIKE :clientKw ESCAPE '!') ");
+            }
+        }
+    }
+
+    private static ContactRecencyFilter resolveEffectiveContactFilter(RmTlClientDrilldownRequest req) {
+        if (req.getContactFilter() != null) {
+            return req.getContactFilter();
+        }
+        return req.getNotMetWeeks() != null ? ContactRecencyFilter.NOT_MET : ContactRecencyFilter.ALL;
     }
 
     private String buildRmTlClientOrderBy(Sort sort) {
@@ -2683,8 +2918,16 @@ public class MeetingDashboardRepositoryCustomImpl implements MeetingDashboardRep
             if ("id".equals(prop) || "clientId".equals(prop)) {
                 clauses.add("c.id " + dir);
                 hasId = true;
+            } else if ("clientSince".equals(prop)) {
+                clauses.add("(c.client_since IS NULL) ASC, c.client_since " + dir);
             } else if ("assignmentDate".equals(prop)) {
                 clauses.add("(c.assignment_date IS NULL) ASC, c.assignment_date " + dir);
+            } else if ("lastConductedMeetingDate".equals(prop)) {
+                clauses.add("(last_cm.last_conducted_date IS NULL) ASC, last_cm.last_conducted_date " + dir);
+            } else if ("nextFollowupDate".equals(prop)) {
+                clauses.add("(c.next_followup_date IS NULL) ASC, c.next_followup_date " + dir);
+            } else if ("verifiedBusinessAmount".equals(prop)) {
+                clauses.add("COALESCE(biz.total_verified_biz, 0) " + dir);
             } else if ("currentRmName".equals(prop)) {
                 clauses.add("((" + currentRmNameExpr + ") IS NULL) ASC, (" + currentRmNameExpr + ") " + dir);
             } else if ("currentScName".equals(prop)) {

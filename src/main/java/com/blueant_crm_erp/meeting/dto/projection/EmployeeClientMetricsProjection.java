@@ -60,6 +60,19 @@ public record EmployeeClientMetricsProjection(
         long activeWorkingLeads,
         long convertedStatusLeads,
         long totalLeadConversions,
-        long leadMeetingUpdates
+        long leadConversionsThisMonth,
+        long leadConversionsLastMonth,
+        long leadMeetingUpdates,
+        // Separated CRM newly registered clients calendar breakdown
+        long newlyRegisteredClientsThisMonth,
+        long newlyRegisteredClientsLastMonth,
+        // Dynamic Contact Recency & Calendar Windows (ACTIVE clients + eligible conducted client meetings)
+        long clientsNotMetDynamic,
+        long clientsMetLastWeek,
+        long clientsMetLast2Months,
+        long last2MonthsTotalMeetings,
+        long last2MonthsCompletedConducted,
+        long last2MonthsScheduledOrRescheduled,
+        long last2MonthsNotConductedOrCancelledOrNoShow
 ) {
 }

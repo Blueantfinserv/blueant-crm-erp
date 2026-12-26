@@ -16,9 +16,12 @@ import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest.ContactRecencyFilter;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ClientBusinessDetailItem;
 import com.blueant_crm_erp.meeting.dto.response.ClientPortfolioMetrics;
+import com.blueant_crm_erp.meeting.dto.response.ClientPortfolioMetrics.ClientContactRecencySummary;
+import com.blueant_crm_erp.meeting.dto.response.ClientPortfolioMetrics.Last2MonthsMeetingStatusSummary;
 import com.blueant_crm_erp.meeting.dto.response.ClientPortfolioMetrics.MonthlyAmountTrendPoint;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.MeetingDashboardSummaryResponse;
@@ -43,9 +46,11 @@ import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.ClientMeet
 import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.ClientProfileSection;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response.InvestmentTypeBreakdownItem;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse.DirectoryMetadata;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.entity.Meeting;
+import com.blueant_crm_erp.meeting.enums.MeetingMode;
 import com.blueant_crm_erp.meeting.enums.SalesRole;
 import com.blueant_crm_erp.meeting.mapper.MeetingMapper;
 import com.blueant_crm_erp.meeting.repository.MeetingDashboardRepositoryCustom.Client360BusinessItemRow;
@@ -129,7 +134,8 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
 
     private static final Set<String> ALLOWED_RM_TL_CLIENT_SORT_KEYS = Set.of(
             "id", "clientId", "clientCode", "clientName", "clientStatus",
-            "assignmentDate", "currentRmName", "currentScName", "ownerName"
+            "clientSince", "assignmentDate", "lastConductedMeetingDate", "nextFollowupDate",
+            "verifiedBusinessAmount", "currentRmName", "currentScName", "ownerName"
     );
 
     private final SalesHierarchyScopeResolver scopeResolver;
@@ -233,13 +239,14 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             Set<Long> rmScIds = resolveRmScMemberIds(scope);
             boolean hasMeetingModeFilter = effectiveRequest.getMeetingModes() != null
                     && !effectiveRequest.getMeetingModes().isEmpty();
+            int notMetWeeks = resolveValidatedNotMetWeeks(effectiveRequest.getNotMetWeeks());
             Map<Long, EmployeeClientMetricsProjection> clientMetricsByEmp = fetchClientMetricsByEmployee(
                     rmScIds, today, effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
-                    hasMeetingModeFilter, eligibleModes, effectiveRequest.getKeyword());
+                    hasMeetingModeFilter, eligibleModes, effectiveRequest.getKeyword(), notMetWeeks);
 
-            rmTeamClientMetrics = accumulateClientMetrics(rmIds, clientMetricsByEmp, trendMonths);
-            scTeamClientMetrics = accumulateClientMetrics(scIds, clientMetricsByEmp, trendMonths);
-            combinedTeamClientMetrics = accumulateClientMetrics(rmScIds, clientMetricsByEmp, trendMonths);
+            rmTeamClientMetrics = accumulateClientMetrics(rmIds, clientMetricsByEmp, trendMonths, today, notMetWeeks);
+            scTeamClientMetrics = accumulateClientMetrics(scIds, clientMetricsByEmp, trendMonths, today, notMetWeeks);
+            combinedTeamClientMetrics = accumulateClientMetrics(rmScIds, clientMetricsByEmp, trendMonths, today, notMetWeeks);
 
             MetricAccumulator rmLeadMeetings = accumulateMeetings(rmIds, metricsByEmp);
             MetricAccumulator scLeadMeetings = accumulateMeetings(scIds, metricsByEmp);
@@ -368,17 +375,18 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 eligibleModes, effectiveRequest.getKeyword());
         boolean hasMeetingModeFilter = effectiveRequest.getMeetingModes() != null
                 && !effectiveRequest.getMeetingModes().isEmpty();
+        int notMetWeeks = resolveValidatedNotMetWeeks(effectiveRequest.getNotMetWeeks());
         Map<Long, EmployeeClientMetricsProjection> clientMetricsByEmp = scope.isRmTlCaller()
                 ? fetchClientMetricsByEmployee(resolveRmScMemberIds(scope), today,
                         effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
-                        hasMeetingModeFilter, eligibleModes, effectiveRequest.getKeyword())
+                        hasMeetingModeFilter, eligibleModes, effectiveRequest.getKeyword(), notMetWeeks)
                 : Map.of();
 
         List<MemberMeetingPerformanceResponse> result = targetMembers.stream()
                 .map(member -> {
                     ClientPortfolioMetrics clientMetrics = scope.isRmTlCaller()
                             && !member.id().equals(scope.caller().id())
-                            ? toClientPortfolioMetrics(clientMetricsByEmp.get(member.id()), trendMonths)
+                            ? toClientPortfolioMetrics(clientMetricsByEmp.get(member.id()), trendMonths, today, notMetWeeks)
                             : null;
                     return toMemberResponse(
                             member,
@@ -437,6 +445,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 eligibleModes, effectiveRequest.getKeyword());
         boolean hasMeetingModeFilter = effectiveRequest.getMeetingModes() != null
                 && !effectiveRequest.getMeetingModes().isEmpty();
+        int notMetWeeks = resolveValidatedNotMetWeeks(effectiveRequest.getNotMetWeeks());
         int clientBusinessLimit = effectiveRequest.getClientBusinessLimit() != null
                 ? effectiveRequest.getClientBusinessLimit()
                 : MeetingSearchCriteriaHelper.MAX_PAGE_SIZE;
@@ -444,7 +453,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         Map<Long, EmployeeClientMetricsProjection> clientMetricsByEmp = scope.isRmTlCaller()
                 ? fetchClientMetricsByEmployee(rmScMemberIds, today,
                         effectiveRequest.getFromDate(), effectiveRequest.getToDate(),
-                        hasMeetingModeFilter, eligibleModes, effectiveRequest.getKeyword())
+                        hasMeetingModeFilter, eligibleModes, effectiveRequest.getKeyword(), notMetWeeks)
                 : Map.of();
         ClientBusinessDetailsResult clientBusinessDetailsResult = scope.isRmTlCaller()
                 ? (!rmScMemberIds.isEmpty()
@@ -475,7 +484,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 teamTotals.add(m);
                 teamSales.add(s);
                 ClientPortfolioMetrics memberClientMetrics = scope.isRmTlCaller()
-                        ? toClientPortfolioMetrics(clientMetricsByEmp.get(sm.id()), trendMonths)
+                        ? toClientPortfolioMetrics(clientMetricsByEmp.get(sm.id()), trendMonths, today, notMetWeeks)
                         : null;
                 memberResponses.add(toMemberResponse(sm, m, s, memberClientMetrics));
             }
@@ -499,19 +508,19 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 Set<Long> scIds = scProjs.stream().map(HierarchyMemberProjection::id)
                         .collect(Collectors.toCollection(LinkedHashSet::new));
 
-                rmTeamClientMetrics = accumulateClientMetrics(rmIds, clientMetricsByEmp, trendMonths);
-                scTeamClientMetrics = accumulateClientMetrics(scIds, clientMetricsByEmp, trendMonths);
-                combinedTeamClientMetrics = accumulateClientMetrics(rmScMemberIds, clientMetricsByEmp, trendMonths);
+                rmTeamClientMetrics = accumulateClientMetrics(rmIds, clientMetricsByEmp, trendMonths, today, notMetWeeks);
+                scTeamClientMetrics = accumulateClientMetrics(scIds, clientMetricsByEmp, trendMonths, today, notMetWeeks);
+                combinedTeamClientMetrics = accumulateClientMetrics(rmScMemberIds, clientMetricsByEmp, trendMonths, today, notMetWeeks);
 
                 rmMemberResponses = rmProjs.stream()
                         .map(m -> toMemberResponse(
                                 m, metricsByEmp.get(m.id()), salesMetricsByEmp.get(m.id()),
-                                toClientPortfolioMetrics(clientMetricsByEmp.get(m.id()), trendMonths)))
+                                toClientPortfolioMetrics(clientMetricsByEmp.get(m.id()), trendMonths, today, notMetWeeks)))
                         .toList();
                 scMemberResponses = scProjs.stream()
                         .map(m -> toMemberResponse(
                                 m, metricsByEmp.get(m.id()), salesMetricsByEmp.get(m.id()),
-                                toClientPortfolioMetrics(clientMetricsByEmp.get(m.id()), trendMonths)))
+                                toClientPortfolioMetrics(clientMetricsByEmp.get(m.id()), trendMonths, today, notMetWeeks)))
                         .toList();
                 rmSummary = buildRoleGroupPerformanceSummary(
                         BootstrapConstants.ROLE_RELATIONSHIP_MANAGER, rmProjs, metricsByEmp, salesMetricsByEmp, rmTeamClientMetrics);
@@ -876,6 +885,15 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         if ((long) pageNumber * pageSize > Integer.MAX_VALUE) {
             throw new BadRequestException("Requested page offset is too large.");
         }
+        MeetingSearchCriteriaHelper.validateDateRange(
+                effectiveRequest.getRegisteredFromDate(),
+                effectiveRequest.getRegisteredToDate(),
+                "registeredDate"
+        );
+        validateMeetingModesFilter(effectiveRequest.getMeetingModes());
+        if (effectiveRequest.getNotMetWeeks() != null) {
+            resolveValidatedNotMetWeeks(effectiveRequest.getNotMetWeeks());
+        }
 
         Sort effectiveSort = buildRmTlClientSort(
                 effectiveRequest.getSortBy(),
@@ -894,20 +912,81 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             );
         }
 
+        LocalDate today = DateTimeUtil.today(applicationClock);
+        ContactRecencyFilter effectiveContactFilter = effectiveRequest.getContactFilter() != null
+                ? effectiveRequest.getContactFilter()
+                : (effectiveRequest.getNotMetWeeks() != null ? ContactRecencyFilter.NOT_MET : ContactRecencyFilter.ALL);
+        boolean recencyFiltered = effectiveContactFilter != ContactRecencyFilter.ALL;
+
         Set<Long> targetIds = resolveRmScMemberIds(scope);
         Pageable queryPageable = PageRequest.of(pageNumber, pageSize, effectiveSort);
         if (targetIds.isEmpty()) {
+            DirectoryMetadata emptyMeta = recencyFiltered
+                    ? buildRmTlClientDirectoryMetadata(effectiveRequest, effectiveContactFilter, today, 0L, 0L)
+                    : null;
             logDashboardTiming("clients", scope, System.currentTimeMillis() - startMs);
-            return emptyPageResponse(queryPageable, effectiveSort);
+            PageResponse<RmTlClientDrilldownItemResponse> empty = emptyPageResponse(queryPageable, effectiveSort);
+            empty.setMetadata(emptyMeta);
+            return empty;
         }
 
         Page<RmTlClientDrilldownItemResponse> page = meetingRepository.findRmTlDashboardClients(
                 targetIds,
                 effectiveRequest,
+                today,
                 queryPageable
         );
+        DirectoryMetadata metadata = null;
+        if (recencyFiltered) {
+            long eligibleContactClients = meetingRepository.countRmTlEligibleContactClients(targetIds, effectiveRequest);
+            metadata = buildRmTlClientDirectoryMetadata(
+                    effectiveRequest,
+                    effectiveContactFilter,
+                    today,
+                    eligibleContactClients,
+                    page.getTotalElements()
+            );
+        }
         logDashboardTiming("clients", scope, System.currentTimeMillis() - startMs);
-        return PageResponse.of(page);
+        return PageResponse.of(page, metadata);
+    }
+
+    private DirectoryMetadata buildRmTlClientDirectoryMetadata(
+            RmTlClientDrilldownRequest req,
+            ContactRecencyFilter contactFilter,
+            LocalDate today,
+            long eligibleContactClients,
+            long matchingClients) {
+        Integer notMetWeeks = null;
+        LocalDate fromDate = null;
+        LocalDate toDate = today;
+        switch (contactFilter) {
+            case NOT_MET -> {
+                notMetWeeks = resolveValidatedNotMetWeeks(req.getNotMetWeeks());
+                fromDate = SalesDashboardDateUtil.notMetFromDate(today, notMetWeeks);
+            }
+            case MET_LAST_WEEK -> {
+                fromDate = SalesDashboardDateUtil.previousWeekMonday(today);
+                toDate = SalesDashboardDateUtil.previousWeekSunday(today);
+            }
+            case MET_LAST_2M, NOT_MET_LAST_2M -> fromDate = SalesDashboardDateUtil.last2MonthsStartDate(today);
+            case ALL -> {
+                fromDate = null;
+                toDate = null;
+            }
+        }
+        List<MeetingMode> appliedModes = (req.getMeetingModes() == null || req.getMeetingModes().isEmpty())
+                ? List.of(MeetingMode.PHYSICAL, MeetingMode.ONLINE, MeetingMode.PHONE)
+                : req.getMeetingModes().stream().distinct().toList();
+        return DirectoryMetadata.builder()
+                .appliedContactFilter(contactFilter)
+                .notMetWeeks(notMetWeeks)
+                .fromDate(fromDate)
+                .toDate(toDate)
+                .eligibleContactClients(eligibleContactClients)
+                .matchingClients(matchingClients)
+                .appliedMeetingModes(appliedModes)
+                .build();
     }
 
     private Sort buildRmTlClientSort(String rawSortBy, String rawSortDirection) {
@@ -1365,28 +1444,33 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             LocalDate toDate,
             boolean hasMeetingModeFilter,
             List<String> eligibleModes,
-            String keyword) {
+            String keyword,
+            int notMetWeeks) {
         if (employeeIds == null || employeeIds.isEmpty()) {
             return Map.of();
         }
         return meetingRepository.aggregateClientMetricsByEmployee(
-                        employeeIds, today, fromDate, toDate, hasMeetingModeFilter, eligibleModes, keyword)
+                        employeeIds, today, fromDate, toDate, hasMeetingModeFilter, eligibleModes, keyword, notMetWeeks)
                 .stream()
                 .collect(Collectors.toMap(EmployeeClientMetricsProjection::employeeId, Function.identity()));
     }
 
     private ClientPortfolioMetrics toClientPortfolioMetrics(
             EmployeeClientMetricsProjection p,
-            List<YearMonth> trendMonths) {
+            List<YearMonth> trendMonths,
+            LocalDate today,
+            int notMetWeeks) {
         ClientMetricsAccumulator acc = new ClientMetricsAccumulator();
         acc.add(p);
-        return acc.toDto(trendMonths);
+        return acc.toDto(trendMonths, today, notMetWeeks);
     }
 
     private ClientPortfolioMetrics accumulateClientMetrics(
             Collection<Long> employeeIds,
             Map<Long, EmployeeClientMetricsProjection> clientMetricsByEmp,
-            List<YearMonth> trendMonths) {
+            List<YearMonth> trendMonths,
+            LocalDate today,
+            int notMetWeeks) {
         ClientMetricsAccumulator acc = new ClientMetricsAccumulator();
         if (employeeIds != null && !employeeIds.isEmpty() && clientMetricsByEmp != null) {
             Set<Long> uniqueIds = new LinkedHashSet<>(employeeIds);
@@ -1394,7 +1478,7 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 acc.add(clientMetricsByEmp.get(empId));
             }
         }
-        return acc.toDto(trendMonths);
+        return acc.toDto(trendMonths, today, notMetWeeks);
     }
 
     private RmTlExecutiveSummary buildRmTlExecutiveSummary(
@@ -1410,6 +1494,8 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .totalLeads(teamSales != null ? teamSales.getTotalLeads() : 0L)
                 .totalAssignedLeads(rmScClients.getTotalAssignedLeads())
                 .totalLeadConversions(totalLeadConv)
+                .leadConversionsThisMonth(rmScClients.getLeadConversionsThisMonth())
+                .leadConversionsLastMonth(rmScClients.getLeadConversionsLastMonth())
                 .leadConversionRate(rmScClients.getLeadConversionRate())
                 .newLeads(rmScClients.getNewLeads())
                 .callingLeads(rmScClients.getCallingLeads())
@@ -1420,9 +1506,13 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 .totalClients(rmScClients.getTotalClients())
                 .crmAssignedClients(rmScClients.getCrmAssignedClients())
                 .leadConvertedClients(rmScClients.getConvertedClients())
+                .newlyRegisteredClientsTotal(rmScClients.getCrmAssignedClients())
+                .newlyRegisteredClientsThisMonth(rmScClients.getNewlyRegisteredClientsThisMonth())
+                .newlyRegisteredClientsLastMonth(rmScClients.getNewlyRegisteredClientsLastMonth())
                 .activeClients(rmScClients.getActiveClients())
                 .inactiveClients(rmScClients.getInactiveClients())
                 .suspendedClients(rmScClients.getSuspendedClients())
+                .contactRecency(rmScClients.getContactRecency())
                 .totalLeadMeetings(rmScLeadMeetings.totalMeetings)
                 .scheduledLeadMeetings(rmScLeadMeetings.scheduledMeetings)
                 .completedLeadMeetings(rmScLeadMeetings.completedMeetings)
@@ -1474,7 +1564,30 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                 effectiveRequest.getToDate(),
                 "meetingDate"
         );
+        if (effectiveRequest.getNotMetWeeks() != null) {
+            resolveValidatedNotMetWeeks(effectiveRequest.getNotMetWeeks());
+        }
+        validateMeetingModesFilter(effectiveRequest.getMeetingModes());
         return effectiveRequest;
+    }
+
+    private int resolveValidatedNotMetWeeks(Integer requestedWeeks) {
+        try {
+            return SalesDashboardCriteria.resolveNotMetWeeks(requestedWeeks);
+        } catch (IllegalArgumentException ex) {
+            throw new BadRequestException(ex.getMessage());
+        }
+    }
+
+    private void validateMeetingModesFilter(List<MeetingMode> meetingModes) {
+        if (meetingModes == null || meetingModes.isEmpty()) {
+            return;
+        }
+        for (MeetingMode mode : meetingModes) {
+            if (mode == null || !SalesDashboardCriteria.ELIGIBLE_MEETING_MODES.contains(mode)) {
+                throw new BadRequestException("Unsupported meeting mode filter value: " + mode);
+            }
+        }
     }
 
     private Map<Long, EmployeeMeetingAggregateProjection> fetchMetricsByEmployee(
@@ -1927,7 +2040,18 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
         private long activeWorkingLeads;
         private long convertedStatusLeads;
         private long totalLeadConversions;
+        private long leadConversionsThisMonth;
+        private long leadConversionsLastMonth;
         private long leadMeetingUpdates;
+        private long newlyRegisteredClientsThisMonth;
+        private long newlyRegisteredClientsLastMonth;
+        private long clientsNotMetDynamic;
+        private long clientsMetLastWeek;
+        private long clientsMetLast2Months;
+        private long last2MonthsTotalMeetings;
+        private long last2MonthsCompletedConducted;
+        private long last2MonthsScheduledOrRescheduled;
+        private long last2MonthsNotConductedOrCancelledOrNoShow;
 
         private void add(EmployeeClientMetricsProjection p) {
             if (p == null) {
@@ -1979,13 +2103,54 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
             activeWorkingLeads += p.activeWorkingLeads();
             convertedStatusLeads += p.convertedStatusLeads();
             totalLeadConversions += p.totalLeadConversions();
+            leadConversionsThisMonth += p.leadConversionsThisMonth();
+            leadConversionsLastMonth += p.leadConversionsLastMonth();
             leadMeetingUpdates += p.leadMeetingUpdates();
+            newlyRegisteredClientsThisMonth += p.newlyRegisteredClientsThisMonth();
+            newlyRegisteredClientsLastMonth += p.newlyRegisteredClientsLastMonth();
+            clientsNotMetDynamic += p.clientsNotMetDynamic();
+            clientsMetLastWeek += p.clientsMetLastWeek();
+            clientsMetLast2Months += p.clientsMetLast2Months();
+            last2MonthsTotalMeetings += p.last2MonthsTotalMeetings();
+            last2MonthsCompletedConducted += p.last2MonthsCompletedConducted();
+            last2MonthsScheduledOrRescheduled += p.last2MonthsScheduledOrRescheduled();
+            last2MonthsNotConductedOrCancelledOrNoShow += p.last2MonthsNotConductedOrCancelledOrNoShow();
         }
 
-        private ClientPortfolioMetrics toDto(List<YearMonth> trendMonths) {
+        private ClientPortfolioMetrics toDto(List<YearMonth> trendMonths, LocalDate today, int notMetWeeks) {
             double convRate = totalAssignedLeads > 0
                     ? Math.round(((double) convertedStatusLeads / totalAssignedLeads) * 10000.0) / 100.0
                     : 0.0;
+            LocalDate notMetFrom = SalesDashboardDateUtil.notMetFromDate(today, notMetWeeks);
+            LocalDate lastWeekStart = SalesDashboardDateUtil.previousWeekMonday(today);
+            LocalDate lastWeekEnd = SalesDashboardDateUtil.previousWeekSunday(today);
+            LocalDate last2MStart = SalesDashboardDateUtil.last2MonthsStartDate(today);
+            long eligibleContactClients = activeClients;
+            long clientsMetDynamic = Math.max(0L, eligibleContactClients - clientsNotMetDynamic);
+            long clientsNotMetLast2M = Math.max(0L, eligibleContactClients - clientsMetLast2Months);
+
+            ClientContactRecencySummary recencySummary = ClientContactRecencySummary.builder()
+                    .notMetWeeks(notMetWeeks)
+                    .fromDate(notMetFrom)
+                    .toDate(today)
+                    .eligibleContactClients(eligibleContactClients)
+                    .clientsNotMet(clientsNotMetDynamic)
+                    .clientsMet(clientsMetDynamic)
+                    .lastWeekFromDate(lastWeekStart)
+                    .lastWeekToDate(lastWeekEnd)
+                    .clientsMetLastWeek(clientsMetLastWeek)
+                    .last2MonthsFromDate(last2MStart)
+                    .last2MonthsToDate(today)
+                    .clientsMetLast2Months(clientsMetLast2Months)
+                    .clientsNotMetLast2Months(clientsNotMetLast2M)
+                    .last2MonthsMeetingStatus(Last2MonthsMeetingStatusSummary.builder()
+                            .totalMeetings(last2MonthsTotalMeetings)
+                            .completedConducted(last2MonthsCompletedConducted)
+                            .scheduledOrRescheduled(last2MonthsScheduledOrRescheduled)
+                            .notConductedOrCancelledOrNoShow(last2MonthsNotConductedOrCancelledOrNoShow)
+                            .build())
+                    .build();
+
             return ClientPortfolioMetrics.builder()
                     .totalClients(totalClients)
                     .crmAssignedClients(crmAssignedClients)
@@ -2041,8 +2206,13 @@ public class MeetingDashboardServiceImpl implements MeetingDashboardService {
                     .activeWorkingLeads(activeWorkingLeads)
                     .convertedStatusLeads(convertedStatusLeads)
                     .totalLeadConversions(totalLeadConversions)
+                    .leadConversionsThisMonth(leadConversionsThisMonth)
+                    .leadConversionsLastMonth(leadConversionsLastMonth)
                     .leadConversionRate(convRate)
                     .leadMeetingUpdates(leadMeetingUpdates)
+                    .newlyRegisteredClientsThisMonth(newlyRegisteredClientsThisMonth)
+                    .newlyRegisteredClientsLastMonth(newlyRegisteredClientsLastMonth)
+                    .contactRecency(recencySummary)
                     .build();
         }
     }

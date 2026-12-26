@@ -265,6 +265,7 @@ public class CrmOnboardingWorkflowIntegrationTest {
                 .bankDetailsVerified(true)
                 .documentsVerified(true)
                 .clientContactConfirmed(true)
+                .investwellId("IW-FULLONBOARD-01")
                 .remarks("All documents & payment verified")
                 .build();
 
@@ -314,6 +315,8 @@ public class CrmOnboardingWorkflowIntegrationTest {
                 .bankDetailsVerified(true)
                 .documentsVerified(true)
                 .clientContactConfirmed(true)
+                .panNumber("CDEGH3456K")
+                .investwellId("IW-ASSIGN-01")
                 .build();
         CrmVerificationResponse verifyResp = crmService.verifyCrm(lead.getLeadCode(), verifyReq, ADMIN_USER);
 
@@ -371,6 +374,8 @@ public class CrmOnboardingWorkflowIntegrationTest {
                 .bankDetailsVerified(true)
                 .documentsVerified(true)
                 .clientContactConfirmed(true)
+                .panNumber("DEFHJ4567M")
+                .investwellId("IW-FOLLOWUP-01")
                 .build();
         CrmVerificationResponse verifyResp = crmService.verifyCrm(lead.getLeadCode(), verifyReq, ADMIN_USER);
 

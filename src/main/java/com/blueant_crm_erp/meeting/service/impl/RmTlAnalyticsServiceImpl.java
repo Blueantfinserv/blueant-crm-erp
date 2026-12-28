@@ -169,6 +169,10 @@ public class RmTlAnalyticsServiceImpl implements RmTlAnalyticsService {
             List<MonthlyBusinessCategoryRow> bizRows = analyticsRepository.aggregateBusinessByMonthAndCategory(
                     scopedRmScIds, bizQueryStart, bizQueryEnd, wtdFrom, wtdTo, ytdFrom, ytdTo, eligibleModes);
             for (MonthlyBusinessCategoryRow r : bizRows) {
+                if ("__UNSPLIT_LEGACY__".equals(r.category())) {
+                    unsplitLegacyVerifications += r.monthItemCount();
+                    continue;
+                }
                 bizByMonthAndCat
                         .computeIfAbsent(r.monthKey(), k -> new LinkedHashMap<>())
                         .put(r.category(), r);
@@ -181,8 +185,6 @@ public class RmTlAnalyticsServiceImpl implements RmTlAnalyticsService {
                     y.add(r.ytdItemCount(), r.ytdMissingCount(), r.ytdNonNullSum());
                 }
             }
-            unsplitLegacyVerifications = analyticsRepository.countUnsplitMultiCategoryLegacyVerifications(
-                    scopedRmScIds, bizQueryStart, bizQueryEnd, eligibleModes);
         }
 
         // Q3: Converted leads summary + 12 monthly buckets (Decision B fallback chain)

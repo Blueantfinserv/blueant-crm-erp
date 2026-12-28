@@ -136,6 +136,8 @@ public enum PcBusinessType {
                  REDEEM,
                  SIP_STP_START,
                  SIP_STP_STOP,
+                 CHANGE_OF_BROKER,
+                 BROKER_CHANGE,
                  SWITCH,
                  SWP_START,
                  SWP_STOP,

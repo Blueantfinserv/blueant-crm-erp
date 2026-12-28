@@ -6,6 +6,7 @@ import com.blueant_crm_erp.meeting.dto.request.ConversionDashboardDrilldownReque
 import com.blueant_crm_erp.meeting.dto.request.MeetingDashboardRequest;
 import com.blueant_crm_erp.meeting.dto.request.PendingTaskDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.ProspectDashboardDrilldownRequest;
+import com.blueant_crm_erp.meeting.dto.request.RmTlAnalyticsRequest;
 import com.blueant_crm_erp.meeting.dto.request.RmTlClientDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.request.WeeklyMeetingProspectDrilldownRequest;
 import com.blueant_crm_erp.meeting.dto.response.ConversionDashboardItemResponse;
@@ -14,11 +15,13 @@ import com.blueant_crm_erp.meeting.dto.response.MeetingSummaryResponse;
 import com.blueant_crm_erp.meeting.dto.response.MemberMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.PendingTaskItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.ProspectDashboardItemResponse;
+import com.blueant_crm_erp.meeting.dto.response.RmTlAnalyticsResponse;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClient360Response;
 import com.blueant_crm_erp.meeting.dto.response.RmTlClientDrilldownItemResponse;
 import com.blueant_crm_erp.meeting.dto.response.TeamMeetingPerformanceResponse;
 import com.blueant_crm_erp.meeting.dto.response.WeeklyMeetingProspectItemResponse;
 import com.blueant_crm_erp.meeting.service.MeetingDashboardService;
+import com.blueant_crm_erp.meeting.service.RmTlAnalyticsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -46,6 +49,7 @@ import java.util.List;
 public class MeetingDashboardController {
 
     private final MeetingDashboardService meetingDashboardService;
+    private final RmTlAnalyticsService rmTlAnalyticsService;
 
     @PreAuthorize("hasAuthority('MEETING_DASHBOARD_OWN') or hasAnyRole('SALES_MANAGER', 'SM_TL', 'SM_HEAD', 'RM_TL', 'ADMIN', 'SUPER_ADMIN')")
     @PostMapping("/summary")
@@ -167,5 +171,20 @@ public class MeetingDashboardController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate) {
         return ApiResponse.success(meetingDashboardService.getRmTlClient360(clientId, fromDate, toDate));
+    }
+
+    @PreAuthorize("hasRole('RM_TL')")
+    @PostMapping("/rm-tl/analytics")
+    @ResponseStatus(HttpStatus.OK)
+    @Operation(
+            summary = "Get Calendar-Year RM_TL Dashboard Analytics (RM_TL only)",
+            description = "Returns read-only Calendar-Year (Jan-Dec, Asia/Kolkata) analytics across active direct-report "
+                    + "RMs and SCs: historical assignment-based contact coverage (explicitly flagged incomplete when baseline history is missing), "
+                    + "WTD/YTD and monthly category-wise verified business (SIP Start, SIP Stop, Lumpsum, Change of Broker, Redeem; "
+                    + "business data start date 2026-11-28; explicit NULL/missing amount semantics), converted leads with approved legacy fallback, "
+                    + "and source-aware distinct conducted meeting trends (Client, Lead, Combined).")
+    public ApiResponse<RmTlAnalyticsResponse> getRmTlAnalytics(
+            @Valid @RequestBody(required = false) RmTlAnalyticsRequest request) {
+        return ApiResponse.success(rmTlAnalyticsService.getAnalytics(request));
     }
 }

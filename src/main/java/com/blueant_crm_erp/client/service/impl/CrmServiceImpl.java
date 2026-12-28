@@ -6,17 +6,20 @@ import com.blueant_crm_erp.client.dto.request.CrmVerificationRequest;
 import com.blueant_crm_erp.client.dto.request.RecordClientFollowUpRequest;
 import com.blueant_crm_erp.client.dto.response.*;
 import com.blueant_crm_erp.client.entity.Client;
+import com.blueant_crm_erp.client.entity.ClientAssignmentHistory;
 import com.blueant_crm_erp.client.entity.ClientFollowUp;
 import com.blueant_crm_erp.client.entity.CrmOnboarding;
 import com.blueant_crm_erp.client.entity.CrmVerification;
 import com.blueant_crm_erp.client.enums.ClientStatus;
 import com.blueant_crm_erp.client.enums.CrmOnboardingStatus;
 import com.blueant_crm_erp.client.mapper.ClientMapper;
+import com.blueant_crm_erp.client.repository.ClientAssignmentHistoryRepository;
 import com.blueant_crm_erp.client.repository.ClientFollowUpRepository;
 import com.blueant_crm_erp.client.repository.ClientRepository;
 import com.blueant_crm_erp.client.repository.CrmOnboardingRepository;
 import com.blueant_crm_erp.client.repository.CrmVerificationRepository;
 import com.blueant_crm_erp.client.service.CrmService;
+import com.blueant_crm_erp.util.date.DateTimeUtil;
 import com.blueant_crm_erp.exception.client.ClientAlreadyExistsException;
 import com.blueant_crm_erp.exception.common.BadRequestException;
 import com.blueant_crm_erp.exception.common.ResourceNotFoundException;
@@ -37,6 +40,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -57,10 +61,12 @@ public class CrmServiceImpl implements CrmService {
     private final CrmVerificationRepository crmVerificationRepository;
     private final CrmOnboardingRepository crmOnboardingRepository;
     private final ClientRepository clientRepository;
+    private final ClientAssignmentHistoryRepository clientAssignmentHistoryRepository;
     private final ClientFollowUpRepository clientFollowUpRepository;
     private final UserRepository userRepository;
     private final ClientMapper clientMapper;
     private final com.blueant_crm_erp.lead.service.LeadConversionHelper leadConversionHelper;
+    private final Clock applicationClock;
 
     @Override
     @Transactional(readOnly = true)
@@ -348,8 +354,11 @@ public class CrmServiceImpl implements CrmService {
         }
 
         // Assigned To = Initial Sales Person
-        if (client.getSalesPerson() == null) {
+        User previousSalesPerson = client.getSalesPerson();
+        boolean initialOwnerAssigned = false;
+        if (previousSalesPerson == null && originalSalesPerson != null) {
             client.setSalesPerson(originalSalesPerson);
+            initialOwnerAssigned = true;
         }
 
         if (client.getClientSince() == null) {
@@ -358,6 +367,15 @@ public class CrmServiceImpl implements CrmService {
         client.setNextFollowupDate(nextFollowupDate); // Initial ~3-Month Follow-Up schedule
 
         Client savedClient = clientRepository.saveAndFlush(client);
+        if (initialOwnerAssigned) {
+            recordAssignmentHistory(
+                    savedClient,
+                    null,
+                    originalSalesPerson,
+                    currentUserEmail,
+                    "CRM_VERIFICATION_INITIAL_ASSIGNMENT"
+            );
+        }
         crmVerification.setClient(savedClient);
         CrmVerification savedCrmVerif = crmVerificationRepository.save(crmVerification);
 
@@ -441,8 +459,25 @@ public class CrmServiceImpl implements CrmService {
 
         // CRITICAL BUSINESS RULE:
         // Update Assigned To, but NEVER overwrite Created By (Original Sales Person).
+        User previousSalesPerson = client.getSalesPerson();
+        boolean ownershipChanged = (previousSalesPerson == null && targetSalesPerson != null)
+                || (previousSalesPerson != null && !Objects.equals(previousSalesPerson.getId(), targetSalesPerson.getId()));
+
+        if (ownershipChanged && previousSalesPerson != null) {
+            client.setPreviousSalesPerson(previousSalesPerson);
+        }
         client.setSalesPerson(targetSalesPerson);
         Client saved = isInitialAssignment ? clientRepository.saveAndFlush(client) : clientRepository.save(client);
+
+        if (ownershipChanged) {
+            recordAssignmentHistory(
+                    saved,
+                    previousSalesPerson,
+                    targetSalesPerson,
+                    currentUserEmail,
+                    isInitialAssignment ? "CRM_INITIAL_ASSIGNMENT" : "CRM_REASSIGNMENT"
+            );
+        }
 
         log.info("Client {} reassigned to: {}. Original CreatedBy: {} remains intact.",
                 client.getClientCode(),
@@ -450,6 +485,39 @@ public class CrmServiceImpl implements CrmService {
                 saved.getCreatedBySalesPerson() != null ? saved.getCreatedBySalesPerson().getEmployeeCode() : "null");
 
         return clientMapper.toResponse(saved);
+    }
+
+    private void recordAssignmentHistory(
+            Client client,
+            User assignedFromUser,
+            User assignedToUser,
+            String actorIdentifier,
+            String reason) {
+        if (client == null || assignedToUser == null) {
+            return;
+        }
+        User actor = resolveActorOrNull(actorIdentifier);
+        LocalDateTime assignedAt = DateTimeUtil.now(applicationClock);
+        LocalDate assignmentDate = DateTimeUtil.today(applicationClock);
+        ClientAssignmentHistory history = ClientAssignmentHistory.builder()
+                .client(client)
+                .assignedFromUser(assignedFromUser)
+                .assignedToUser(assignedToUser)
+                .assignedByUser(actor != null ? actor : assignedToUser)
+                .assignmentDate(assignmentDate)
+                .assignedAt(assignedAt)
+                .reason(reason)
+                .build();
+        clientAssignmentHistoryRepository.save(history);
+    }
+
+    private User resolveActorOrNull(String identifier) {
+        if (identifier == null || identifier.isBlank() || "system".equalsIgnoreCase(identifier.trim())) {
+            return null;
+        }
+        String clean = identifier.trim();
+        return userRepository.findByEmailIgnoreCaseAndDeletedFalse(clean)
+                .orElseGet(() -> userRepository.findByEmployeeCodeIgnoreCaseAndDeletedFalse(clean).orElse(null));
     }
 
     @Override

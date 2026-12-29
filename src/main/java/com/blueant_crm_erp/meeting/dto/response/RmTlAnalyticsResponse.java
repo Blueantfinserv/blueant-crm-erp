@@ -1,5 +1,6 @@
 package com.blueant_crm_erp.meeting.dto.response;
 
+import com.blueant_crm_erp.meeting.enums.AnalyticsGranularity;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.AllArgsConstructor;
@@ -13,7 +14,10 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * Strongly typed, read-only RM_TL Calendar-Year Dashboard Analytics response.
+ * Strongly typed, read-only RM_TL Dashboard Analytics response.
+ * Backward-compatible with legacy calendar-year requests and extended with
+ * dynamic range/granularity reporting ({@code fromDate}, {@code toDate},
+ * {@code granularity}, {@code rangeSummary}, {@code buckets}).
  */
 @Getter
 @Setter
@@ -21,6 +25,12 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class RmTlAnalyticsResponse {
+
+    private LocalDate fromDate;
+    private LocalDate toDate;
+    private AnalyticsGranularity granularity;
+    private DynamicRangeSummary rangeSummary;
+    private List<DynamicAnalyticsBucket> buckets;
 
     private ScopeMetadata scope;
     private DataCoverageMetadata dataCoverage;
@@ -40,6 +50,10 @@ public class RmTlAnalyticsResponse {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class ScopeMetadata {
+        private String requestMode; // DYNAMIC | LEGACY
+        private LocalDate fromDate;
+        private LocalDate toDate;
+        private AnalyticsGranularity granularity;
         private Long callerUserId;
         private String callerEmployeeCode;
         private String callerName;
@@ -47,7 +61,7 @@ public class RmTlAnalyticsResponse {
         private List<Long> effectiveMemberIds;
         private int activeRmCount;
         private int activeScCount;
-        private int calendarYear;
+        private Integer calendarYear;
         private String timeZone;
         private LocalDate anchorDate;
         private LocalDate wtdFromDate;
@@ -66,10 +80,16 @@ public class RmTlAnalyticsResponse {
     @AllArgsConstructor
     public static class DataCoverageMetadata {
         private LocalDate earliestAssignmentHistoryDate;
+        private LocalDate earliestVerifiedBusinessDate;
+        private LocalDate earliestClientCreatedDate;
         private long totalActiveClients;
         private long activeClientsWithHistory;
         private long activeClientsWithoutHistory;
         private boolean assignmentHistoryCompleteForCurrentDate;
+        private boolean clientCreationOwnershipComplete;
+        private long missingClientCreationOwnershipCount;
+        private boolean historicalBusinessCoverageComplete;
+        private String historicalBusinessCoverageStatus; // UNVERIFIED | COMPLETE (never inferred from MIN(meeting_date))
         private String conversionFallbackPolicy;
         private long unsplitMultiCategoryLegacyVerifications;
         private boolean businessDataPeriodStarted;
@@ -155,6 +175,7 @@ public class RmTlAnalyticsResponse {
     public static class BusinessGeneratedSummary {
         private BusinessPeriodCategories wtd;
         private BusinessPeriodCategories ytd;
+        private BusinessPeriodCategories range;
     }
 
     @Getter
@@ -171,6 +192,7 @@ public class RmTlAnalyticsResponse {
         private BusinessCategoryMetric lumpsum;
         private BusinessCategoryMetric changeOfBroker;
         private BusinessCategoryMetric redeem;
+        private BusinessCategoryMetric total;
     }
 
     @Getter
@@ -178,15 +200,19 @@ public class RmTlAnalyticsResponse {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    @Schema(description = "Null/zero semantics: 0 rows -> amount=0.00, isComplete=true; "
-            + "all rows NULL -> amount=null, isComplete=false; "
-            + "partial NULL -> amount=sum of non-null values, missingAmountCount>0, isComplete=false.")
+    @Schema(description = "Orthogonal amount completeness (amountsComplete, missingAmountCount) and historical coverage "
+            + "(historicalCoverageStatus). Zero observed rows with UNVERIFIED historical coverage return amount=null, "
+            + "isComplete=false, dataStatus=HISTORICAL_COVERAGE_UNVERIFIED. Both missing amounts and unverified history "
+            + "surface together as INCOMPLETE_AMOUNTS_AND_UNVERIFIED_HISTORY.")
     public static class BusinessCategoryMetric {
         private BigDecimal amount;
         private long itemCount;
         private long missingAmountCount;
+        private Boolean amountsComplete;
+        private String historicalCoverageStatus; // COMPLETE | UNVERIFIED | FUTURE
         @JsonProperty("isComplete")
         private boolean isComplete;
+        private String dataStatus; // COMPLETE | INCOMPLETE_AMOUNTS | HISTORICAL_COVERAGE_UNVERIFIED | INCOMPLETE_AMOUNTS_AND_UNVERIFIED_HISTORY | FUTURE
     }
 
     @Getter
@@ -231,5 +257,87 @@ public class RmTlAnalyticsResponse {
         private Long distinctClientMeetings;
         private Long distinctLeadMeetings;
         private Long distinctCombinedMeetings;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ClientCreatedMetric {
+        private Long count;
+        private long missingOwnershipCount;
+        @JsonProperty("isComplete")
+        private boolean isComplete;
+        private String dataStatus; // COMPLETE | INCOMPLETE_OWNERSHIP | FUTURE
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ConductedMeetingsMetric {
+        private Long clientMeetingsConducted;
+        private Long leadMeetingsConducted;
+        private Long combinedMeetingsConducted;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ConvertedLeadsBucketMetric {
+        private Long count;
+        private Long exactConvertedAtCount;
+        private Long meetingDateFallbackCount;
+        private Long leadUpdatedAtFallbackCount;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class DynamicRangeSummary {
+        private LocalDate fromDate;
+        private LocalDate toDate;
+        private AnalyticsGranularity granularity;
+        private int bucketCount;
+        private ClientCreatedMetric clientCreated;
+        private ConductedMeetingsMetric meetingsConducted;
+        private ConvertedLeadsBucketMetric convertedLeads;
+        private BusinessCategoryMetric sipStart;
+        private BusinessCategoryMetric sipStop;
+        private BusinessCategoryMetric lumpsum;
+        private BusinessCategoryMetric changeOfBroker;
+        private BusinessCategoryMetric redeem;
+        private BusinessCategoryMetric businessGeneratedTotal;
+    }
+
+    @Getter
+    @Setter
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class DynamicAnalyticsBucket {
+        private String bucketKey;
+        private String label;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        @JsonProperty("isPartial")
+        private boolean isPartial;
+        @JsonProperty("isFuture")
+        private boolean isFuture;
+        private ClientCreatedMetric clientCreated;
+        private ConductedMeetingsMetric meetingsConducted;
+        private ConvertedLeadsBucketMetric convertedLeads;
+        private BusinessCategoryMetric sipStart;
+        private BusinessCategoryMetric sipStop;
+        private BusinessCategoryMetric lumpsum;
+        private BusinessCategoryMetric changeOfBroker;
+        private BusinessCategoryMetric redeem;
+        private BusinessCategoryMetric businessGeneratedTotal;
     }
 }

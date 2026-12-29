@@ -177,12 +177,12 @@ public class MeetingDashboardController {
     @PostMapping("/rm-tl/analytics")
     @ResponseStatus(HttpStatus.OK)
     @Operation(
-            summary = "Get Calendar-Year RM_TL Dashboard Analytics (RM_TL only)",
-            description = "Returns read-only Calendar-Year (Jan-Dec, Asia/Kolkata) analytics across active direct-report "
-                    + "RMs and SCs: historical assignment-based contact coverage (explicitly flagged incomplete when baseline history is missing), "
-                    + "WTD/YTD and monthly category-wise verified business (SIP Start, SIP Stop, Lumpsum, Change of Broker, Redeem; "
-                    + "business data start date 2026-11-28; explicit NULL/missing amount semantics), converted leads with approved legacy fallback, "
-                    + "and source-aware distinct conducted meeting trends (Client, Lead, Combined).")
+            summary = "Get RM_TL Dashboard Analytics (dynamic range/granularity & backward-compatible calendar year; RM_TL only)",
+            description = "Read-only analytics across active direct-report RMs and SCs (Asia/Kolkata). "
+                    + "Supports dynamic mode ({fromDate, toDate, granularity: DAILY|WEEKLY|MONTHLY}) returning dynamic buckets and rangeSummary "
+                    + "with Client Created, Lead/Client/Combined Meetings Conducted, Converted Leads, SIP Start/Stop, Lumpsum, Change of Broker, "
+                    + "Redeem, and Business Generated Total without hardcoded date cutoffs or bucket limits. "
+                    + "Also preserves backward-compatible legacy calendar-year mode ({year, anchorDate}).")
     public ApiResponse<RmTlAnalyticsResponse> getRmTlAnalytics(
             @Valid @RequestBody(required = false) RmTlAnalyticsRequest request) {
         return ApiResponse.success(rmTlAnalyticsService.getAnalytics(request));

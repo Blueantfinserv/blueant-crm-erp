@@ -23,6 +23,7 @@ import com.blueant_crm_erp.lead.enums.LeadStatus;
 import com.blueant_crm_erp.lead.enums.LeadType;
 import com.blueant_crm_erp.lead.repository.LeadRepository;
 import com.blueant_crm_erp.meeting.dto.request.RmTlAnalyticsRequest;
+import com.blueant_crm_erp.meeting.enums.AnalyticsGranularity;
 import com.blueant_crm_erp.meeting.entity.Meeting;
 import com.blueant_crm_erp.meeting.enums.MeetingConductStatus;
 import com.blueant_crm_erp.meeting.enums.MeetingLeadStatus;
@@ -420,11 +421,13 @@ class RmTlAnalyticsIntegrationTest {
                 .build());
 
         JsonNode ytd = data.path("businessGenerated").path("ytd");
-        // SIP Start YTD: Nov(1000) + Dec(3000 + NULL) -> sum=4000, itemCount=3, missing=1, isComplete=false
-        assertThat(ytd.path("sipStart").path("amount").decimalValue()).isEqualByComparingTo("4000.00");
-        assertThat(ytd.path("sipStart").path("itemCount").asLong()).isEqualTo(3L);
+        // No hardcoded 2026-11-28 cutoff: Nov 27 (77777) + Nov 28 (1000) + Dec (3000 + NULL) -> sum=81777, itemCount=4, missing=1, isComplete=false
+        assertThat(ytd.path("sipStart").path("amount").decimalValue()).isEqualByComparingTo("81777.00");
+        assertThat(ytd.path("sipStart").path("itemCount").asLong()).isEqualTo(4L);
         assertThat(ytd.path("sipStart").path("missingAmountCount").asLong()).isEqualTo(1L);
         assertThat(ytd.path("sipStart").path("isComplete").asBoolean()).isFalse();
+        assertThat(ytd.path("total").path("amount").decimalValue()).isEqualByComparingTo("99277.00");
+        assertThat(ytd.path("total").path("isComplete").asBoolean()).isFalse();
 
         // SIP Stop YTD: 1 item, all NULL -> amount=null, isComplete=false
         assertThat(ytd.path("sipStop").path("amount").isNull()).isTrue();
@@ -658,11 +661,10 @@ class RmTlAnalyticsIntegrationTest {
     }
 
     @Test
-    @DisplayName("Business data start date boundaries: 2026-11-20 (pre-start), 2026-11-28 (exact start), and 2026-12-28")
+    @DisplayName("No hardcoded 2026-11-28 cutoff: legacy mode queries full requested year/WTD/YTD directly from database")
     void businessStartDateBoundaryRanges() throws Exception {
         Client c = createClient(rm1, LocalDate.of(2026, 11, 1));
 
-        // 2026-11-19 & 2026-11-27 (before 2026-11-28) must NEVER be included
         ClientMeeting cmPre = createClientMeeting(c, rm1, "CM-BPRE-" + tag, LocalDate.of(2026, 11, 19));
         ClientMeetingVerification vPre = createVerification(cmPre, 1, true, VerificationStatus.VERIFIED, "YES", new BigDecimal("50000"), "SIP_STP_START");
         addItem(vPre, "SIP_STP_START", new BigDecimal("50000.00"));
@@ -671,12 +673,10 @@ class RmTlAnalyticsIntegrationTest {
         ClientMeetingVerification vPre2 = createVerification(cmPre2, 1, true, VerificationStatus.VERIFIED, "YES", new BigDecimal("60000"), "REDEEM");
         addItem(vPre2, "REDEEM", new BigDecimal("60000.00"));
 
-        // 2026-11-28 (exact start date, Saturday)
         ClientMeeting cmStart = createClientMeeting(c, rm1, "CM-BSTART-" + tag, LocalDate.of(2026, 11, 28));
         ClientMeetingVerification vStart = createVerification(cmStart, 1, true, VerificationStatus.VERIFIED, "YES", new BigDecimal("1000"), "SIP_STP_START");
         addItem(vStart, "SIP_STP_START", new BigDecimal("1000.00"));
 
-        // 2026-12-28 (Monday)
         ClientMeeting cmDec28 = createClientMeeting(c, rm1, "CM-BDEC28-" + tag, LocalDate.of(2026, 12, 28));
         ClientMeetingVerification vDec28 = createVerification(cmDec28, 1, true, VerificationStatus.VERIFIED, "YES", new BigDecimal("2500"), "REDEEM");
         addItem(vDec28, "REDEEM", new BigDecimal("2500.00"));
@@ -684,68 +684,238 @@ class RmTlAnalyticsIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        // 1. anchorDate = 2026-11-20 (before business data start date)
-        JsonNode pre = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+        // 1. anchorDate = 2026-11-20 -> includes 2026-11-19 (50000) with NO hardcoded businessDataStartDate!
+        JsonNode nov20 = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
                 .year(2026).anchorDate(LocalDate.of(2026, 11, 20)).build());
-        assertThat(pre.path("scope").path("businessDataPeriodStarted").asBoolean()).isFalse();
-        assertThat(pre.path("scope").path("wtdFromDate").isNull()).isTrue();
-        assertThat(pre.path("scope").path("wtdToDate").isNull()).isTrue();
-        assertThat(pre.path("scope").path("ytdFromDate").isNull()).isTrue();
-        assertThat(pre.path("scope").path("ytdToDate").isNull()).isTrue();
-        assertThat(pre.path("dataCoverage").path("businessDataPeriodStarted").asBoolean()).isFalse();
-        assertThat(pre.path("warnings").toString()).contains("BUSINESS_PERIOD_NOT_STARTED");
-        for (String period : new String[]{"wtd", "ytd"}) {
-            JsonNode p = pre.path("businessGenerated").path(period);
-            assertThat(p.path("fromDate").isNull()).isTrue();
-            assertThat(p.path("toDate").isNull()).isTrue();
-            assertThat(p.path("dataPeriodStarted").asBoolean()).isFalse();
-            for (String cat : new String[]{"sipStart", "sipStop", "lumpsum", "changeOfBroker", "redeem"}) {
-                assertThat(p.path(cat).path("amount").decimalValue()).isEqualByComparingTo("0.00");
-                assertThat(p.path(cat).path("itemCount").asLong()).isEqualTo(0L);
-                assertThat(p.path(cat).path("missingAmountCount").asLong()).isEqualTo(0L);
-                assertThat(p.path(cat).path("isComplete").asBoolean()).isTrue();
-            }
-        }
+        assertThat(nov20.path("scope").path("requestMode").asText()).isEqualTo("LEGACY");
+        assertThat(nov20.path("scope").path("businessDataStartDate").isNull()).isTrue();
+        assertThat(nov20.path("scope").path("wtdFromDate").asText()).isEqualTo("2026-11-16");
+        assertThat(nov20.path("scope").path("wtdToDate").asText()).isEqualTo("2026-11-20");
+        assertThat(nov20.path("scope").path("ytdFromDate").asText()).isEqualTo("2026-01-01");
+        assertThat(nov20.path("scope").path("ytdToDate").asText()).isEqualTo("2026-11-20");
+        assertThat(nov20.path("businessGenerated").path("wtd").path("sipStart").path("amount").decimalValue())
+                .isEqualByComparingTo("50000.00");
+        assertThat(nov20.path("businessGenerated").path("ytd").path("sipStart").path("amount").decimalValue())
+                .isEqualByComparingTo("50000.00");
+        assertThat(nov20.path("warnings").toString()).doesNotContain("BUSINESS_PERIOD_NOT_STARTED");
+        assertThat(nov20.path("warnings").toString()).doesNotContain("BUSINESS_DATA_START_DATE_APPLIED");
 
-        // 2. anchorDate = 2026-11-28 (exact start date, Saturday)
-        JsonNode onStart = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
-                .year(2026).anchorDate(LocalDate.of(2026, 11, 28)).build());
-        assertThat(onStart.path("scope").path("businessDataPeriodStarted").asBoolean()).isTrue();
-        assertThat(onStart.path("scope").path("wtdFromDate").asText()).isEqualTo("2026-11-28");
-        assertThat(onStart.path("scope").path("wtdToDate").asText()).isEqualTo("2026-11-28");
-        assertThat(onStart.path("scope").path("ytdFromDate").asText()).isEqualTo("2026-11-28");
-        assertThat(onStart.path("scope").path("ytdToDate").asText()).isEqualTo("2026-11-28");
-        assertThat(onStart.path("businessGenerated").path("wtd").path("dataPeriodStarted").asBoolean()).isTrue();
-        assertThat(onStart.path("businessGenerated").path("ytd").path("dataPeriodStarted").asBoolean()).isTrue();
-        assertThat(onStart.path("businessGenerated").path("wtd").path("sipStart").path("amount").decimalValue())
-                .isEqualByComparingTo("1000.00");
-        assertThat(onStart.path("businessGenerated").path("ytd").path("sipStart").path("amount").decimalValue())
-                .isEqualByComparingTo("1000.00");
-        assertThat(onStart.path("businessGenerated").path("ytd").path("redeem").path("amount").decimalValue())
-                .isEqualByComparingTo("0.00"); // 2026-11-27 excluded!
-
-        // 3. anchorDate = 2026-12-28 (Monday)
+        // 2. anchorDate = 2026-12-28 -> full year records included (51000 SIP Start, 62500 Redeem)
         JsonNode dec28 = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
                 .year(2026).anchorDate(LocalDate.of(2026, 12, 28)).build());
-        assertThat(dec28.path("scope").path("businessDataPeriodStarted").asBoolean()).isTrue();
-        assertThat(dec28.path("scope").path("wtdFromDate").asText()).isEqualTo("2026-12-28");
-        assertThat(dec28.path("scope").path("wtdToDate").asText()).isEqualTo("2026-12-28");
-        assertThat(dec28.path("scope").path("ytdFromDate").asText()).isEqualTo("2026-11-28");
-        assertThat(dec28.path("scope").path("ytdToDate").asText()).isEqualTo("2026-12-28");
-        assertThat(dec28.path("businessGenerated").path("wtd").path("sipStart").path("amount").decimalValue())
-                .isEqualByComparingTo("0.00");
         assertThat(dec28.path("businessGenerated").path("wtd").path("redeem").path("amount").decimalValue())
                 .isEqualByComparingTo("2500.00");
         assertThat(dec28.path("businessGenerated").path("ytd").path("sipStart").path("amount").decimalValue())
-                .isEqualByComparingTo("1000.00");
+                .isEqualByComparingTo("51000.00");
         assertThat(dec28.path("businessGenerated").path("ytd").path("redeem").path("amount").decimalValue())
-                .isEqualByComparingTo("2500.00");
-        assertThat(dec28.path("warnings").toString()).doesNotContain("BUSINESS_PERIOD_NOT_STARTED");
+                .isEqualByComparingTo("62500.00");
+        assertThat(dec28.path("businessGenerated").path("ytd").path("total").path("amount").decimalValue())
+                .isEqualByComparingTo("113500.00");
 
-        // Persist compact pre-start JSON sample for verification
         java.nio.file.Files.writeString(
                 java.nio.file.Path.of("target/rm-tl-analytics-sample-prestart.json"),
-                objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(pre)
+                objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(nov20)
+        );
+    }
+
+    @Test
+    @DisplayName("Dynamic mode: DAILY (15d), WEEKLY (26w/52w/43d partial), MONTHLY (2y), Client Created ownership attribution, no fixed WTD/YTD")
+    void dynamicAnalyticsEndToEnd() throws Exception {
+        // Client 1: created on 2026-11-10 with immutable assignment history to rm1 -> attributable!
+        Client c1 = createClient(rm1, LocalDate.of(2026, 11, 10));
+        // Client 2: created on 2026-11-12 with NO history and NO created_by_sales_person_id -> missingOwnershipCount!
+        Client c2 = createClient(rm1, LocalDate.of(2026, 11, 12));
+        entityManager.flush();
+        entityManager.createNativeQuery("UPDATE clients SET created_at = '2026-11-10 10:00:00' WHERE id = :id")
+                .setParameter("id", c1.getId()).executeUpdate();
+        entityManager.createNativeQuery("UPDATE clients SET created_at = '2026-11-12 10:00:00', created_by_sales_person_id = NULL WHERE id = :id")
+                .setParameter("id", c2.getId()).executeUpdate();
+
+        assignmentHistoryRepository.save(ClientAssignmentHistory.builder()
+                .client(c1)
+                .assignedFromUser(null)
+                .assignedToUser(rm1)
+                .assignedByUser(rmTl)
+                .assignmentDate(LocalDate.of(2026, 11, 10))
+                .assignedAt(LocalDateTime.of(2026, 11, 10, 9, 0))
+                .reason("DYN_INIT")
+                .build());
+
+        // Meetings & business before old 2026-11-28 cutoff MUST be included dynamically!
+        ClientMeeting cm1 = createClientMeeting(c1, rm1, "DYN-SHARED-" + tag, LocalDate.of(2026, 11, 10));
+        ClientMeetingVerification v1 = createVerification(cm1, 1, true, VerificationStatus.VERIFIED, "YES", new BigDecimal("7000"), "SIP_STP_START");
+        addItem(v1, "SIP_STP_START", new BigDecimal("4000.00"));
+        addItem(v1, "CHANGE_OF_BROKER", new BigDecimal("3000.00"));
+
+        ClientMeeting cm2 = createClientMeeting(c1, rm1, "DYN-LUMP-" + tag, LocalDate.of(2026, 11, 14));
+        ClientMeetingVerification v2 = createVerification(cm2, 1, true, VerificationStatus.VERIFIED, "YES", null, "LUMP_SUM");
+        addItem(v2, "LUMP_SUM", null); // missing amount
+
+        Lead l = createLead(sc1, LeadStatus.CONTACTED, null, null);
+        createLeadMeeting(l, sc1, "DYN-SHARED-" + tag, LocalDate.of(2026, 11, 11), MeetingLeadStatus.WORK_IN_PROGRESS);
+
+        entityManager.flush();
+        entityManager.clear();
+
+        // 1. 15-day DAILY request (2026-11-05..2026-11-19) -> 15 buckets, NO WTD/YTD
+        JsonNode daily15 = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .fromDate(LocalDate.of(2026, 11, 5))
+                .toDate(LocalDate.of(2026, 11, 19))
+                .granularity(AnalyticsGranularity.DAILY)
+                .build());
+        assertThat(daily15.path("scope").path("requestMode").asText()).isEqualTo("DYNAMIC");
+        assertThat(daily15.path("scope").path("wtdFromDate").isNull()).isTrue();
+        assertThat(daily15.path("scope").path("ytdFromDate").isNull()).isTrue();
+        assertThat(daily15.path("businessGenerated").path("wtd").isNull()).isTrue();
+        assertThat(daily15.path("businessGenerated").path("ytd").isNull()).isTrue();
+        assertThat(daily15.path("buckets")).hasSize(15);
+
+        JsonNode summary = daily15.path("rangeSummary");
+        assertThat(summary.path("clientCreated").path("count").asLong()).isEqualTo(1L);
+        assertThat(summary.path("clientCreated").path("missingOwnershipCount").asLong()).isGreaterThanOrEqualTo(1L);
+        assertThat(summary.path("clientCreated").path("isComplete").asBoolean()).isFalse();
+        assertThat(summary.path("meetingsConducted").path("clientMeetingsConducted").asLong()).isEqualTo(2L);
+        assertThat(summary.path("meetingsConducted").path("leadMeetingsConducted").asLong()).isEqualTo(1L);
+        assertThat(summary.path("meetingsConducted").path("combinedMeetingsConducted").asLong()).isEqualTo(3L);
+        assertThat(summary.path("sipStart").path("amount").decimalValue()).isEqualByComparingTo("4000.00");
+        assertThat(summary.path("sipStart").path("amountsComplete").asBoolean()).isTrue();
+        assertThat(summary.path("sipStart").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(summary.path("sipStart").path("isComplete").asBoolean()).isFalse();
+        assertThat(summary.path("sipStart").path("dataStatus").asText()).isEqualTo("HISTORICAL_COVERAGE_UNVERIFIED");
+        assertThat(summary.path("sipStop").path("amount").isNull()).isTrue();
+        assertThat(summary.path("sipStop").path("itemCount").asLong()).isEqualTo(0L);
+        assertThat(summary.path("sipStop").path("amountsComplete").asBoolean()).isTrue();
+        assertThat(summary.path("sipStop").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(summary.path("sipStop").path("isComplete").asBoolean()).isFalse();
+        assertThat(summary.path("sipStop").path("dataStatus").asText()).isEqualTo("HISTORICAL_COVERAGE_UNVERIFIED");
+        assertThat(summary.path("changeOfBroker").path("amount").decimalValue()).isEqualByComparingTo("3000.00");
+        assertThat(summary.path("lumpsum").path("amount").isNull()).isTrue();
+        assertThat(summary.path("lumpsum").path("amountsComplete").asBoolean()).isFalse();
+        assertThat(summary.path("lumpsum").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(summary.path("lumpsum").path("isComplete").asBoolean()).isFalse();
+        assertThat(summary.path("lumpsum").path("dataStatus").asText()).isEqualTo("INCOMPLETE_AMOUNTS_AND_UNVERIFIED_HISTORY");
+        assertThat(summary.path("businessGeneratedTotal").path("amount").decimalValue()).isEqualByComparingTo("7000.00");
+        assertThat(summary.path("businessGeneratedTotal").path("missingAmountCount").asLong()).isEqualTo(1L);
+        assertThat(summary.path("businessGeneratedTotal").path("amountsComplete").asBoolean()).isFalse();
+        assertThat(summary.path("businessGeneratedTotal").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(summary.path("businessGeneratedTotal").path("isComplete").asBoolean()).isFalse();
+        assertThat(summary.path("businessGeneratedTotal").path("dataStatus").asText()).isEqualTo("INCOMPLETE_AMOUNTS_AND_UNVERIFIED_HISTORY");
+        assertThat(daily15.path("dataCoverage").path("historicalBusinessCoverageComplete").asBoolean()).isFalse();
+        assertThat(daily15.path("dataCoverage").path("historicalBusinessCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(daily15.path("warnings").toString()).contains("HISTORICAL_BUSINESS_COVERAGE_UNVERIFIED");
+
+        // Bucket 2026-11-05 (before earliest observed record 2026-11-10): NOT zero+complete!
+        JsonNode nov05 = daily15.path("buckets").get(0);
+        assertThat(nov05.path("bucketKey").asText()).isEqualTo("2026-11-05");
+        assertThat(nov05.path("sipStart").path("amount").isNull()).isTrue();
+        assertThat(nov05.path("sipStart").path("amountsComplete").asBoolean()).isTrue();
+        assertThat(nov05.path("sipStart").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(nov05.path("sipStart").path("isComplete").asBoolean()).isFalse();
+        assertThat(nov05.path("sipStart").path("dataStatus").asText()).isEqualTo("HISTORICAL_COVERAGE_UNVERIFIED");
+        assertThat(nov05.path("businessGeneratedTotal").path("amount").isNull()).isTrue();
+        assertThat(nov05.path("businessGeneratedTotal").path("isComplete").asBoolean()).isFalse();
+
+        // Bucket 2026-11-10 (on earliest observed record): preserves real verified amount, still UNVERIFIED history!
+        JsonNode nov10 = daily15.path("buckets").get(5);
+        assertThat(nov10.path("bucketKey").asText()).isEqualTo("2026-11-10");
+        assertThat(nov10.path("sipStart").path("amount").decimalValue()).isEqualByComparingTo("4000.00");
+        assertThat(nov10.path("sipStart").path("amountsComplete").asBoolean()).isTrue();
+        assertThat(nov10.path("sipStart").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(nov10.path("sipStart").path("isComplete").asBoolean()).isFalse();
+        assertThat(nov10.path("sipStart").path("dataStatus").asText()).isEqualTo("HISTORICAL_COVERAGE_UNVERIFIED");
+
+        // Bucket 2026-11-11 (after earliest observed record, zero observed rows): NEVER falsely claimed as 0.00/COMPLETE!
+        JsonNode nov11 = daily15.path("buckets").get(6);
+        assertThat(nov11.path("bucketKey").asText()).isEqualTo("2026-11-11");
+        assertThat(nov11.path("sipStart").path("amount").isNull()).isTrue();
+        assertThat(nov11.path("sipStart").path("amountsComplete").asBoolean()).isTrue();
+        assertThat(nov11.path("sipStart").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(nov11.path("sipStart").path("isComplete").asBoolean()).isFalse();
+        assertThat(nov11.path("sipStart").path("dataStatus").asText()).isEqualTo("HISTORICAL_COVERAGE_UNVERIFIED");
+
+        // Bucket 2026-11-14 (both missing amount AND unverified history): non-masking combined status!
+        JsonNode nov14 = daily15.path("buckets").get(9);
+        assertThat(nov14.path("bucketKey").asText()).isEqualTo("2026-11-14");
+        assertThat(nov14.path("lumpsum").path("amount").isNull()).isTrue();
+        assertThat(nov14.path("lumpsum").path("amountsComplete").asBoolean()).isFalse();
+        assertThat(nov14.path("lumpsum").path("historicalCoverageStatus").asText()).isEqualTo("UNVERIFIED");
+        assertThat(nov14.path("lumpsum").path("dataStatus").asText()).isEqualTo("INCOMPLETE_AMOUNTS_AND_UNVERIFIED_HISTORY");
+
+        // Reconcile every bucket against rangeSummary
+        long sumItems = 0L;
+        long sumMissing = 0L;
+        BigDecimal sumAmt = BigDecimal.ZERO;
+        for (JsonNode b : daily15.path("buckets")) {
+            JsonNode tot = b.path("businessGeneratedTotal");
+            sumItems += tot.path("itemCount").asLong();
+            sumMissing += tot.path("missingAmountCount").asLong();
+            if (!tot.path("amount").isNull()) {
+                sumAmt = sumAmt.add(tot.path("amount").decimalValue());
+            }
+        }
+        assertThat(sumItems).isEqualTo(summary.path("businessGeneratedTotal").path("itemCount").asLong());
+        assertThat(sumMissing).isEqualTo(summary.path("businessGeneratedTotal").path("missingAmountCount").asLong());
+        assertThat(sumAmt).isEqualByComparingTo(summary.path("businessGeneratedTotal").path("amount").decimalValue());
+
+        // 2. 43-day WEEKLY request (partial first/last weeks) -> 7 buckets
+        JsonNode weekly43 = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .fromDate(LocalDate.of(2026, 11, 4))
+                .toDate(LocalDate.of(2026, 12, 16))
+                .granularity(AnalyticsGranularity.WEEKLY)
+                .build());
+        assertThat(weekly43.path("buckets")).hasSize(7);
+        assertThat(weekly43.path("buckets").get(0).path("isPartial").asBoolean()).isTrue();
+        assertThat(weekly43.path("buckets").get(6).path("isPartial").asBoolean()).isTrue();
+
+        // 3. 26-week WEEKLY & 52-week WEEKLY & 2-year MONTHLY
+        JsonNode weekly26 = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .fromDate(LocalDate.of(2026, 6, 1))
+                .toDate(LocalDate.of(2026, 11, 29))
+                .granularity(AnalyticsGranularity.WEEKLY)
+                .build());
+        assertThat(weekly26.path("buckets")).hasSize(26);
+
+        JsonNode weekly52 = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .fromDate(LocalDate.of(2025, 12, 29))
+                .toDate(LocalDate.of(2026, 12, 27))
+                .granularity(AnalyticsGranularity.WEEKLY)
+                .build());
+        assertThat(weekly52.path("buckets")).hasSize(52);
+
+        JsonNode monthly2y = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .fromDate(LocalDate.of(2025, 1, 1))
+                .toDate(LocalDate.of(2026, 12, 31))
+                .granularity(AnalyticsGranularity.MONTHLY)
+                .build());
+        assertThat(monthly2y.path("buckets")).hasSize(24);
+
+        // 4. Scoped RM / SC filtering + cross-team 403
+        JsonNode scScoped = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .fromDate(LocalDate.of(2026, 11, 5))
+                .toDate(LocalDate.of(2026, 11, 19))
+                .granularity(AnalyticsGranularity.WEEKLY)
+                .scEmployeeIds(java.util.List.of(sc1.getId()))
+                .build());
+        assertThat(scScoped.path("scope").path("scopeMode").asText()).isEqualTo("SELECTED_SC");
+        assertThat(scScoped.path("rangeSummary").path("meetingsConducted").path("clientMeetingsConducted").asLong()).isEqualTo(0L);
+        assertThat(scScoped.path("rangeSummary").path("meetingsConducted").path("leadMeetingsConducted").asLong()).isEqualTo(1L);
+
+        UserDetails tlUd = customUserDetailsService.loadUserByUsername(rmTl.getEmployeeCode());
+        mockMvc.perform(post(ANALYTICS_URL)
+                        .with(user(tlUd))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(RmTlAnalyticsRequest.builder()
+                                .fromDate(LocalDate.of(2026, 11, 5))
+                                .toDate(LocalDate.of(2026, 11, 19))
+                                .granularity(AnalyticsGranularity.DAILY)
+                                .rmEmployeeId(otherRm.getId())
+                                .build())))
+                .andExpect(status().isForbidden());
+
+        // Save actual serialized dynamic response sample
+        java.nio.file.Files.writeString(
+                java.nio.file.Path.of("target/rm-tl-analytics-dynamic-sample.json"),
+                objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(daily15)
         );
     }
 

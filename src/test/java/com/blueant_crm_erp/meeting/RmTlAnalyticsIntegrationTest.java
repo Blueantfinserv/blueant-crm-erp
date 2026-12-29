@@ -748,4 +748,122 @@ class RmTlAnalyticsIntegrationTest {
                 objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(pre)
         );
     }
+
+    @Test
+    @DisplayName("Regression (MySQL 1271): mixed collations across client_meetings & meetings UNION ALL preserve monthly source-aware distinct counts")
+    void conductedMeetingsMixedCollationAndMonthlyGrouping() throws Exception {
+        Client c = createClient(rm1, LocalDate.of(2026, 9, 1));
+        Lead l = createLead(rm1, LeadStatus.CONTACTED, null, null);
+        Lead lSc = createLead(sc1, LeadStatus.CONTACTED, null, null);
+
+        // Oct 2026: 1 client meeting + 1 lead meeting (distinct codes)
+        createClientMeeting(c, rm1, "OCT-CM-" + tag, LocalDate.of(2026, 10, 5));
+        createLeadMeeting(l, rm1, "OCT-LM-" + tag, LocalDate.of(2026, 10, 12), MeetingLeadStatus.WORK_IN_PROGRESS);
+
+        // Nov 2026: shared code across client & lead (must NOT collide), plus 1 extra lead meeting on SC
+        createClientMeeting(c, rm1, "MIX-" + tag, LocalDate.of(2026, 11, 8));
+        createLeadMeeting(l, rm1, "MIX-" + tag, LocalDate.of(2026, 11, 9), MeetingLeadStatus.WORK_IN_PROGRESS);
+        createLeadMeeting(lSc, sc1, "NOV-SC-" + tag, LocalDate.of(2026, 11, 15), MeetingLeadStatus.WORK_IN_PROGRESS);
+
+        // Excluded meetings: NOT_CONDUCTED client meeting & INACTIVE lead meeting
+        seq++;
+        clientMeetingRepository.save(ClientMeeting.builder()
+                .meetingCode("EXCL-CM-" + tag)
+                .meetingNumber((int) seq)
+                .client(c)
+                .assignedEmployee(rm1)
+                .meetingMode(MeetingMode.PHYSICAL)
+                .meetingDate(LocalDate.of(2026, 11, 10))
+                .meetingTime(LocalTime.of(10, 0))
+                .meetingStatus(MeetingStatus.COMPLETED)
+                .meetingConducted(MeetingConductStatus.NOT_CONDUCTED)
+                .businessGenerated("NO")
+                .verifiedByPc(false)
+                .build());
+        seq++;
+        meetingRepository.save(Meeting.builder()
+                .meetingCode("EXCL-LM-" + tag)
+                .meetingNumber((int) seq)
+                .meetingType(MeetingType.INTRO)
+                .lead(l)
+                .assignedEmployee(rm1)
+                .meetingMode(MeetingMode.PHYSICAL)
+                .meetingDate(LocalDate.of(2026, 11, 11))
+                .meetingTime(LocalTime.of(11, 0))
+                .meetingStatus(MeetingStatus.COMPLETED)
+                .meetingConducted(MeetingConductStatus.CONDUCTED)
+                .leadStatus(MeetingLeadStatus.WORK_IN_PROGRESS)
+                .status(Status.INACTIVE)
+                .build());
+
+        // Excluded out-of-scope meeting
+        Client cOther = createClient(otherRm, LocalDate.of(2026, 9, 1));
+        createClientMeeting(cOther, otherRm, "OTHER-" + tag, LocalDate.of(2026, 11, 14));
+
+        entityManager.flush();
+        entityManager.clear();
+
+        // 1. End-to-end API verification across both RM and SC (same payload shape as frontend)
+        JsonNode data = postAnalytics(rmTl, RmTlAnalyticsRequest.builder()
+                .year(2026)
+                .anchorDate(LocalDate.of(2026, 12, 28))
+                .rmEmployeeIds(java.util.List.of(rm1.getId()))
+                .scEmployeeIds(java.util.List.of(sc1.getId()))
+                .build());
+
+        JsonNode oct = data.path("meetingConductedTrendMonthly").get(9);
+        assertThat(oct.path("month").asText()).isEqualTo("2026-10");
+        assertThat(oct.path("distinctClientMeetings").asLong()).isEqualTo(1L);
+        assertThat(oct.path("distinctLeadMeetings").asLong()).isEqualTo(1L);
+        assertThat(oct.path("distinctCombinedMeetings").asLong()).isEqualTo(2L);
+
+        JsonNode nov = data.path("meetingConductedTrendMonthly").get(10);
+        assertThat(nov.path("month").asText()).isEqualTo("2026-11");
+        assertThat(nov.path("distinctClientMeetings").asLong()).isEqualTo(1L);
+        assertThat(nov.path("distinctLeadMeetings").asLong()).isEqualTo(2L);
+        assertThat(nov.path("distinctCombinedMeetings").asLong()).isEqualTo(3L);
+
+        // 2. Direct MySQL execution forcing opposite collations (utf8mb4_unicode_ci vs utf8mb4_0900_ai_ci)
+        //    to reproduce production's V48 vs V6 collation mismatch and prove Error 1271 cannot occur.
+        @SuppressWarnings("unchecked")
+        java.util.List<Object[]> mixedRows = entityManager.createNativeQuery(
+                        "SELECT u.month_key, "
+                                + "COUNT(DISTINCT CASE WHEN u.src = 'CLIENT' THEN u.src_key END) AS client_cnt, "
+                                + "COUNT(DISTINCT CASE WHEN u.src = 'LEAD' THEN u.src_key END) AS lead_cnt, "
+                                + "COUNT(DISTINCT u.src_key) AS combined_cnt "
+                                + "FROM ("
+                                + "  SELECT CONVERT(DATE_FORMAT(cm.meeting_date, '%Y-%m') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS month_key, "
+                                + "         CONVERT('CLIENT' USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src, "
+                                + "         CONVERT(CONCAT('CLIENT:', COALESCE(NULLIF(TRIM(cm.meeting_code COLLATE utf8mb4_unicode_ci), ''), CONCAT('ID-', cm.id))) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src_key "
+                                + "  FROM client_meetings cm "
+                                + "  WHERE cm.is_deleted = 0 AND cm.meeting_status = 'COMPLETED' AND cm.meeting_conducted = 'CONDUCTED' "
+                                + "    AND cm.meeting_mode IN ('PHYSICAL','ONLINE','PHONE') "
+                                + "    AND cm.assigned_employee_id IN (:rmId, :scId) "
+                                + "    AND cm.meeting_date BETWEEN '2026-01-01' AND '2026-12-28' "
+                                + "  UNION ALL "
+                                + "  SELECT CONVERT(DATE_FORMAT(m.meeting_date, '%Y-%m') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS month_key, "
+                                + "         CONVERT('LEAD' USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src, "
+                                + "         CONVERT(CONCAT('LEAD:', COALESCE(NULLIF(TRIM(m.meeting_code COLLATE utf8mb4_0900_ai_ci), ''), CONCAT('ID-', m.id))) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src_key "
+                                + "  FROM meetings m "
+                                + "  WHERE m.is_deleted = 0 AND m.status = 'ACTIVE' AND m.meeting_status = 'COMPLETED' AND m.meeting_conducted = 'CONDUCTED' "
+                                + "    AND m.meeting_mode IN ('PHYSICAL','ONLINE','PHONE') "
+                                + "    AND m.assigned_employee_id IN (:rmId, :scId) "
+                                + "    AND m.meeting_date BETWEEN '2026-01-01' AND '2026-12-28'"
+                                + ") u "
+                                + "GROUP BY u.month_key "
+                                + "ORDER BY u.month_key ASC")
+                .setParameter("rmId", rm1.getId())
+                .setParameter("scId", sc1.getId())
+                .getResultList();
+
+        assertThat(mixedRows).hasSize(2);
+        assertThat(mixedRows.get(0)[0].toString()).isEqualTo("2026-10");
+        assertThat(((Number) mixedRows.get(0)[1]).longValue()).isEqualTo(1L);
+        assertThat(((Number) mixedRows.get(0)[2]).longValue()).isEqualTo(1L);
+        assertThat(((Number) mixedRows.get(0)[3]).longValue()).isEqualTo(2L);
+        assertThat(mixedRows.get(1)[0].toString()).isEqualTo("2026-11");
+        assertThat(((Number) mixedRows.get(1)[1]).longValue()).isEqualTo(1L);
+        assertThat(((Number) mixedRows.get(1)[2]).longValue()).isEqualTo(2L);
+        assertThat(((Number) mixedRows.get(1)[3]).longValue()).isEqualTo(3L);
+    }
 }

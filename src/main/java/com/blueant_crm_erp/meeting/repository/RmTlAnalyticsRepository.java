@@ -491,14 +491,17 @@ public class RmTlAnalyticsRepository {
             return List.of();
         }
 
+        // Explicitly normalize charset & collation across both UNION ALL branches so MySQL does not
+        // throw Error 1271 when legacy `meetings` (e.g. utf8mb4_0900_ai_ci) and `client_meetings`
+        // (utf8mb4_unicode_ci) differ in table/column collation on production.
         String sql = "SELECT u.month_key, "
                 + "COUNT(DISTINCT CASE WHEN u.src = 'CLIENT' THEN u.src_key END) AS client_cnt, "
                 + "COUNT(DISTINCT CASE WHEN u.src = 'LEAD' THEN u.src_key END) AS lead_cnt, "
                 + "COUNT(DISTINCT u.src_key) AS combined_cnt "
                 + "FROM ("
-                + "  SELECT DATE_FORMAT(cm.meeting_date, '%Y-%m') AS month_key, "
-                + "         'CLIENT' AS src, "
-                + "         CONCAT('CLIENT:', COALESCE(NULLIF(TRIM(cm.meeting_code), ''), CONCAT('ID-', cm.id))) AS src_key "
+                + "  SELECT CONVERT(DATE_FORMAT(cm.meeting_date, '%Y-%m') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS month_key, "
+                + "         CONVERT('CLIENT' USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src, "
+                + "         CONVERT(CONCAT('CLIENT:', COALESCE(NULLIF(TRIM(cm.meeting_code), ''), CONCAT('ID-', cm.id))) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src_key "
                 + "  FROM client_meetings cm "
                 + "  WHERE cm.is_deleted = 0 "
                 + "    AND cm.meeting_status = 'COMPLETED' "
@@ -507,9 +510,9 @@ public class RmTlAnalyticsRepository {
                 + "    AND cm.assigned_employee_id IN (:scopedIds) "
                 + "    AND cm.meeting_date BETWEEN :qStart AND :qEnd "
                 + "  UNION ALL "
-                + "  SELECT DATE_FORMAT(m.meeting_date, '%Y-%m') AS month_key, "
-                + "         'LEAD' AS src, "
-                + "         CONCAT('LEAD:', COALESCE(NULLIF(TRIM(m.meeting_code), ''), CONCAT('ID-', m.id))) AS src_key "
+                + "  SELECT CONVERT(DATE_FORMAT(m.meeting_date, '%Y-%m') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS month_key, "
+                + "         CONVERT('LEAD' USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src, "
+                + "         CONVERT(CONCAT('LEAD:', COALESCE(NULLIF(TRIM(m.meeting_code), ''), CONCAT('ID-', m.id))) USING utf8mb4) COLLATE utf8mb4_unicode_ci AS src_key "
                 + "  FROM meetings m "
                 + "  WHERE m.is_deleted = 0 "
                 + "    AND m.status = 'ACTIVE' "
